@@ -1,8 +1,11 @@
-use core::{algorithm::Algorithm, skill::Skill};
+use core::skill::Skill;
 use error::Error;
 use simulator::Simulator;
 
-use crate::best_first::{Solution, best_first};
+use crate::{
+    algorithm::Algorithm,
+    best_first::{Solution, best_first},
+};
 
 /// Exhaustive search in order of elapsed frames, with no heuristic.
 ///

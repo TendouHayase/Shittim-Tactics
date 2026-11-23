@@ -6,7 +6,6 @@
 //! it up is O(1).
 
 pub mod actions;
-pub mod algorithm;
 pub mod base;
 pub mod boss;
 pub mod character;

@@ -1,6 +1,7 @@
-use core::{algorithm::Algorithm, skill::Skill};
+use core::skill::Skill;
 
 use error::Error;
+use search::algorithm::Algorithm;
 
 /// Runs a search and hands back the skill order it found.
 ///
