@@ -1,4 +1,4 @@
-use core::skill::Skill;
+use core::uid::SkillUid;
 
 use error::Error;
 use search::algorithm::Algorithm;
@@ -17,7 +17,7 @@ impl<'a> Solver<'a> {
         Solver { algorithm }
     }
 
-    pub fn solve(&self, threshold: f64) -> Result<Vec<(&'a dyn Skill, u16)>, Error> {
+    pub fn solve(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
         self.algorithm.search(threshold)
     }
 }

@@ -1,7 +1,7 @@
 use error::Error;
 
-use core::skill::Skill;
+use core::uid::SkillUid;
 
 pub trait Algorithm<'a> {
-    fn search(&self, threshold: f64) -> Result<Vec<(&'a dyn Skill, u16)>, Error>;
+    fn search(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error>;
 }

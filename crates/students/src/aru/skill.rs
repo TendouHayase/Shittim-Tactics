@@ -75,7 +75,12 @@ impl SkillMeta for ExSkill {
 }
 
 impl Skill for ExSkill {
-    fn apply(&self, mut state: State, _caster: &dyn Character, targets: &[&dyn Character]) -> State {
+    fn apply(
+        &self,
+        mut state: State,
+        _caster: &dyn Character,
+        targets: &[&dyn Character],
+    ) -> State {
         debug_assert!(targets.len() == 1);
 
         let target_char = targets[0];

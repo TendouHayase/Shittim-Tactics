@@ -1,4 +1,4 @@
-use core::skill::Skill;
+use core::uid::SkillUid;
 use error::Error;
 use simulator::Simulator;
 
@@ -20,7 +20,7 @@ impl<'a> UniformCost<'a> {
         UniformCost { sim }
     }
 
-    pub fn solve(&self, threshold: f64) -> Result<Solution<'a>, Error> {
+    pub fn solve(&self, threshold: f64) -> Result<Solution, Error> {
         best_first(
             self.sim,
             threshold,
@@ -31,7 +31,7 @@ impl<'a> UniformCost<'a> {
 }
 
 impl<'a> Algorithm<'a> for UniformCost<'a> {
-    fn search(&self, threshold: f64) -> Result<Vec<(&'a dyn Skill, u16)>, Error> {
+    fn search(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
         Ok(self.solve(threshold)?.timeline)
     }
 }

@@ -1,4 +1,4 @@
-use core::skill::Skill;
+use core::uid::SkillUid;
 use error::Error;
 use simulator::{Agent, Simulator};
 
@@ -17,7 +17,7 @@ impl<'a, A: Agent<Value = u64>> Astar<'a, A> {
         Astar { sim, agent }
     }
 
-    pub fn solve(&self, threshold: f64) -> Result<Solution<'a>, Error> {
+    pub fn solve(&self, threshold: f64) -> Result<Solution, Error> {
         best_first(
             self.sim,
             threshold,
@@ -35,7 +35,7 @@ impl<'a, A: Agent<Value = u64>> Astar<'a, A> {
 }
 
 impl<'a, A: Agent<Value = u64>> Algorithm<'a> for Astar<'a, A> {
-    fn search(&self, threshold: f64) -> Result<Vec<(&'a dyn Skill, u16)>, Error> {
+    fn search(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
         Ok(self.solve(threshold)?.timeline)
     }
 }

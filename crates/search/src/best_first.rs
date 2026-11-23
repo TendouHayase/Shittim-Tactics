@@ -4,16 +4,16 @@ use std::{
     sync::Arc,
 };
 
-use core::{actions::ActionContext, character::Character, skill::Skill, state::State};
+use core::{actions::ActionContext, character::Character, state::State};
 use error::Error;
-use simulator::Simulator;
+use simulator::{Simulator, Timeline};
 
 use crate::astar::node::Node;
 
 /// A timeline of skills and the frames they were used on, and the frame it kills the boss.
 #[derive(Debug)]
-pub struct Solution<'a> {
-    pub timeline: Vec<(&'a dyn Skill, u16)>,
+pub struct Solution {
+    pub timeline: Timeline,
     pub kill_frame: u16,
 }
 
@@ -26,12 +26,12 @@ fn is_goal(sim: &Simulator, state: &State, threshold: f64) -> bool {
 ///
 /// `actions` lists the skill uses to branch on. Waiting for the next event is always tried as
 /// well, so it stays a choice regardless of the policy.
-pub(crate) fn best_first<'a>(
-    sim: &'a Simulator,
+pub(crate) fn best_first(
+    sim: &Simulator,
     threshold: f64,
     value: impl Fn(&State) -> u64,
     actions: impl Fn(&State) -> Vec<ActionContext>,
-) -> Result<Solution<'a>, Error> {
+) -> Result<Solution, Error> {
     let mut open: BinaryHeap<Reverse<Arc<Node>>> = BinaryHeap::new();
     // g가 항상 상태 안의 frames와 같으므로 같은 상태를 다시 펼칠 이유가 없다.
     let mut closed: HashSet<State> = HashSet::new();
@@ -42,7 +42,7 @@ pub(crate) fn best_first<'a>(
 
     while let Some(Reverse(node)) = open.pop() {
         if is_goal(sim, &node.state, threshold) {
-            return solution(sim, &node);
+            return solution(&node);
         }
 
         if !closed.insert(node.state.clone()) {
@@ -104,13 +104,13 @@ fn wait(sim: &Simulator, state: &State, threshold: f64) -> Result<Option<State>,
     }
 }
 
-fn solution<'a>(sim: &'a Simulator, goal: &Arc<Node>) -> Result<Solution<'a>, Error> {
+fn solution(goal: &Arc<Node>) -> Result<Solution, Error> {
     let mut timeline = Vec::new();
     let mut node = goal.clone();
 
     loop {
         if let Some(action) = node.get_action() {
-            let skill = sim.lookup_skill(action.skill).ok_or(Error::NotFound)?;
+            let skill = action.skill;
             timeline.push((skill, node.state.frames()));
         }
 

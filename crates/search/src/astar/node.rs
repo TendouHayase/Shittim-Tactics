@@ -53,7 +53,7 @@ impl Node {
     }
 }
 
-impl<'a> PartialEq for Node {
+impl PartialEq for Node {
     fn eq(&self, other: &Self) -> bool {
         self.state == other.state
     }
@@ -69,6 +69,6 @@ impl Ord for Node {
 
 impl PartialOrd for Node {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.f.cmp(&other.f))
+        Some(self.cmp(other))
     }
 }

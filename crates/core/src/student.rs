@@ -1,8 +1,4 @@
-use std::{
-    fmt::Debug,
-    hash::Hash,
-    sync::Arc,
-};
+use std::{fmt::Debug, hash::Hash, sync::Arc};
 
 use error::Error;
 
@@ -286,7 +282,8 @@ mod tests {
 
     #[test]
     fn load_kei() {
-        let file = StudentFile::from_file("../../data/students/tendou_kei.json").expect("failed to load");
+        let file =
+            StudentFile::from_file("../../data/students/tendou_kei.json").expect("failed to load");
 
         assert_eq!(file.id, 10135);
         assert_eq!(file.lvl1_stats.attack_type, AttackType::Mystic);
@@ -296,7 +293,8 @@ mod tests {
 
     #[test]
     fn unique_weapon_promotes_the_top_terrain() {
-        let file = StudentFile::from_file("../../data/students/tendou_kei.json").expect("failed to load");
+        let file =
+            StudentFile::from_file("../../data/students/tendou_kei.json").expect("failed to load");
         let mut adaptation = file.terrain_adaptation;
 
         assert_eq!(adaptation.get(Terrain::Street), TerrainCombatPowerState::S);
