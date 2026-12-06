@@ -8,7 +8,7 @@ use core::{
     boss::Boss,
     character::Character,
     constants::{COST_UNIT, MAX_COST, STUDENT_SKILL_COUNT},
-    damage::{Damage, DamageMode},
+    damage::{Damage, DamageDist, DamageMode},
     effect::{Effect, EffectTiming},
     skill::{Region, Skill, SkillEffect, SkillEffectTarget, SkillType},
     state::{PendingCast, PendingHit, State, StateData},
@@ -70,12 +70,13 @@ impl Simulator {
                 )
             })
             .collect();
-        let boss = StateData::new(
+        let mut boss = StateData::new(
             self.boss.uid(),
             self.boss.stats().hp,
             self.boss.skills.len(),
             self.boss.extra.map(|init| init()),
         );
+        *boss.damage_taken_mut() = DamageDist::for_mode(self.damage_mode);
 
         State::new(&students, boss, 0, 0, self.initial_skill_queue.clone())
     }
