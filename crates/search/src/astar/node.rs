@@ -55,7 +55,7 @@ impl Node {
 
 impl PartialEq for Node {
     fn eq(&self, other: &Self) -> bool {
-        self.state == other.state
+        self.f == other.f
     }
 }
 

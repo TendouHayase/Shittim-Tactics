@@ -32,9 +32,8 @@ pub enum EffectTiming {
 /// `Other` compares by function pointer address for `Eq` and `Hash`. Two distinct sources can
 /// merge into one address if they compile to the same machine code, which is accepted here:
 /// functions that behave identically are identical for this purpose.
-#[warn(private_interfaces)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct EffectKindOther(usize);
+pub struct EffectKindOther(usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Effect {

@@ -160,11 +160,13 @@ fn damage_effect(percent: u16) -> Effect {
 }
 
 fn summon_minion_wave(boss: &mut StateData, params: Params) -> Result<(), Error> {
+    let wave_start = boss.damage_taken().max();
     let extra = boss.extra_mut();
     let pero = extra
         .ok_or(Error::Empty)?
         .downcast_as_mut::<PerorodzillaState>()?;
 
+    pero.damage_record_start = wave_start;
     pero.big_minions = params.big_minion_count;
     pero.shiny_minions = params.shiny_minion_count;
     pero.knocked_down = 0;
@@ -177,15 +179,15 @@ fn summon_minion_wave(boss: &mut StateData, params: Params) -> Result<(), Error>
 /// the minions' share. An approximation: it assumes most damage during a wave goes through the
 /// minions, which are targeted first.
 fn damage_since_wave_start(boss: &StateData) -> Result<u64, Error> {
-    let extra = boss.extra();
-    let _peroro_state = extra
-        .as_ref()
+    let pero = boss
+        .extra()
         .ok_or(Error::Empty)?
         .downcast_as::<PerorodzillaState>()?;
 
-    let result = boss.damage_taken().max();
-
-    Ok(result)
+    Ok(boss
+        .damage_taken()
+        .max()
+        .saturating_sub(pero.damage_record_start))
 }
 
 /// Minions are targeted one at a time, so the wave's total damage divided by 50% of one
@@ -482,7 +484,8 @@ create_boss_skill!(
             _targets: &[&dyn Character],
         ) -> State {
             let params = self.params;
-            let is_groggy = absorb_minion_wave(state.boss_mut(), params).is_ok();
+            let is_groggy = absorb_minion_wave(state.boss_mut(), params)
+                .expect("perorodzilla boss must carry its state");
 
             // 넉백 거리 데이터가 없어 좌표 변경은 보류한다.
             let _ = is_groggy && params.knockback_on_groggy;
@@ -575,3 +578,45 @@ create_boss_skill!(
         }
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::{damage::Damage, difficulty::Difficulty, uid::Uid};
+
+    #[test]
+    fn absorb_tracks_damage_per_wave_and_returns_groggy_flag() {
+        let params = Params::of(Difficulty::Normal); // big_minions = 7, groggy_denominator = 7
+        let mut boss = StateData::new(
+            Uid::new(1),
+            10_000_000,
+            6,
+            Some(core::extra::init::<PerorodzillaState>()),
+        );
+        init_big_minion_hp(&mut boss, 100_000); // knockdown threshold = 50_000
+
+        // Wave 1: 4 knockdowns (200_000 damage) -> not groggy yet.
+        summon_minion_wave(&mut boss, params).unwrap();
+        boss.damage_taken_mut().push(Damage::point(200_000));
+        let groggy_1 = absorb_minion_wave(&mut boss, params).unwrap();
+        assert!(!groggy_1);
+        assert_eq!(boss.extra_as::<PerorodzillaState>().groggy_numerator, 4);
+
+        // Wave 2: 0 damage -> must NOT recount Wave 1's 200_000 damage.
+        summon_minion_wave(&mut boss, params).unwrap();
+        let groggy_2 = absorb_minion_wave(&mut boss, params).unwrap();
+        assert!(!groggy_2);
+        assert_eq!(boss.extra_as::<PerorodzillaState>().groggy_numerator, 4);
+
+        // Wave 3: 3 knockdowns (150_000 damage) -> 4 + 3 = 7 => groggy!
+        summon_minion_wave(&mut boss, params).unwrap();
+        boss.damage_taken_mut().push(Damage::point(150_000));
+        let groggy_3 = absorb_minion_wave(&mut boss, params).unwrap();
+        assert!(groggy_3);
+        assert_eq!(boss.extra_as::<PerorodzillaState>().groggy_numerator, 0);
+        assert_eq!(
+            boss.extra_as::<PerorodzillaState>().small_minions,
+            params.small_minion_count
+        );
+    }
+}

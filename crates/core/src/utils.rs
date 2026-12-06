@@ -205,46 +205,31 @@ pub fn dot_product(p1: Position, p2: Position, q1: Position, q2: Position) -> Or
 pub fn is_inside(p: Position, region: Region, bias: Position) -> bool {
     match region {
         Region::Polygon { vertex, count } => {
-            let valid_region: Vec<Position> = vertex
-                .iter()
-                .enumerate()
-                .filter(|i| i.0 < count.into())
-                .map(|pos| Position {
-                    x: pos.1.x + bias.x,
-                    y: pos.1.y + bias.y,
-                })
-                .collect();
-
-            // 부호 비트 추출
-            let sign_bit: i32 =
-                if cross_product(valid_region[0], valid_region[1], valid_region[0], p)
-                    .is_sign_positive()
-                {
-                    1
-                } else {
-                    -1
-                };
-            let mut is_include = 0;
-
-            for idx in 1..count {
-                let s = if cross_product(
-                    valid_region[idx as usize],
-                    valid_region[(idx as usize + 1) % count as usize],
-                    valid_region[idx as usize],
-                    p,
-                )
-                .is_sign_positive()
-                {
-                    1
-                } else {
-                    -1
-                };
-
-                // 기존 부호와 같은지 비교
-                is_include |= sign_bit ^ s;
+            let count = (count as usize).min(vertex.len());
+            if count < 3 {
+                return false;
             }
 
-            is_include == 0
+            let mut has_pos = false;
+            let mut has_neg = false;
+
+            for idx in 0..count {
+                let a = vertex[idx] + bias;
+                let b = vertex[(idx + 1) % count] + bias;
+                let cross = cross_product(a, b, a, p).0;
+
+                if cross > 0.0 {
+                    has_pos = true;
+                } else if cross < 0.0 {
+                    has_neg = true;
+                }
+
+                if has_pos && has_neg {
+                    return false;
+                }
+            }
+
+            true
         }
         Region::Arc {
             radius,
@@ -259,11 +244,12 @@ pub fn is_inside(p: Position, region: Region, bias: Position) -> bool {
                 return false;
             }
 
-            // 원점
-            let o = (0, 0).into();
+            if distance == 0.0 {
+                return true;
+            }
 
-            // radius 길이의 y축
-            let y_axis: Position = (0, radius as i32).into();
+            let o: Position = (0, 0).into();
+            let y_axis: Position = (0, 1).into();
 
             // |a|*|b|*sin(θ)
             let cross = cross_product(o, y_axis, o, relative_p);
@@ -271,11 +257,16 @@ pub fn is_inside(p: Position, region: Region, bias: Position) -> bool {
             // |a|*|b|*cos(θ)
             let dot = dot_product(o, y_axis, o, relative_p);
 
-            // atan(sin(θ)/cos(θ))
-            let radian = cross.atan2(*dot).rem_euclid(360.0);
+            // atan2는 라디안을 반환하므로 도로 바꾼 뒤 [0, 360)으로 정규화한다.
+            let degree = cross.atan2(*dot).to_degrees().rem_euclid(360.0);
+            let start = start_angle_degree as f32;
+            let end = end_angle_degree as f32;
 
-            start_angle_degree as f32 <= radian.to_degrees()
-                && radian.to_degrees() <= end_angle_degree as f32
+            if start <= end {
+                start <= degree && degree <= end
+            } else {
+                degree >= start || degree <= end
+            }
         }
     }
 }
@@ -321,4 +312,82 @@ where
     let end_f64: f64 = end.into();
 
     Some(start_f64 + (end_f64 - start_f64) * (lvl - 1) as f64 / (lvl_max - 1) as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arc_full_circle_accepts_all_quadrants() {
+        let circle = Region::Arc {
+            radius: 100,
+            start_angle_degree: 0,
+            end_angle_degree: 360,
+        };
+        let origin: Position = (0, 0).into();
+
+        // East (+x) yields a negative atan2 before normalization; it must still be inside 0..=360.
+        assert!(is_inside((0, 0).into(), circle, origin));
+        assert!(is_inside((0, 50).into(), circle, origin));
+        assert!(is_inside((-50, 0).into(), circle, origin));
+        assert!(is_inside((0, -50).into(), circle, origin));
+        assert!(is_inside((50, 0).into(), circle, origin));
+        assert!(is_inside((50, 50).into(), circle, origin));
+        assert!(!is_inside((101, 0).into(), circle, origin));
+    }
+
+    #[test]
+    fn arc_sector_checks_angle_range() {
+        // Angle is measured CCW from +y: +y = 0°, -x = 90°, -y = 180°, +x = 270°.
+        let west_to_south = Region::Arc {
+            radius: 100,
+            start_angle_degree: 90,
+            end_angle_degree: 180,
+        };
+        let east_sector = Region::Arc {
+            radius: 100,
+            start_angle_degree: 240,
+            end_angle_degree: 300,
+        };
+        let bias: Position = (10, 20).into();
+
+        assert!(is_inside((10, 20).into(), west_to_south, bias));
+        assert!(is_inside((-40, -30).into(), west_to_south, bias));
+        assert!(!is_inside((60, 20).into(), west_to_south, bias));
+
+        assert!(is_inside((60, 20).into(), east_sector, bias));
+        assert!(!is_inside((-40, 20).into(), east_sector, bias));
+    }
+
+    #[test]
+    fn polygon_handles_boundary_and_both_windings() {
+        let cw_rect = Region::Polygon {
+            vertex: [
+                (-150, 2200).into(),
+                (150, 2200).into(),
+                (150, 0).into(),
+                (-150, 0).into(),
+            ],
+            count: 4,
+        };
+        let ccw_rect = Region::Polygon {
+            vertex: [
+                (-150, 0).into(),
+                (150, 0).into(),
+                (150, 2200).into(),
+                (-150, 2200).into(),
+            ],
+            count: 4,
+        };
+        let origin: Position = (0, 0).into();
+
+        for rect in [cw_rect, ccw_rect] {
+            assert!(is_inside((0, 1000).into(), rect, origin));
+            assert!(is_inside((150, 1000).into(), rect, origin));
+            assert!(is_inside((-150, 0).into(), rect, origin));
+            assert!(!is_inside((151, 1000).into(), rect, origin));
+            assert!(!is_inside((0, -1).into(), rect, origin));
+        }
+    }
 }
