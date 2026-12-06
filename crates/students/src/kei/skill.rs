@@ -5,9 +5,10 @@ use core::{
     actions::ActionContext,
     character::Character,
     damage::Damage,
-    effect::{BuffKind, Effect, EffectTiming},
+    effect::{BuffKind, Effect, EffectScope, EffectTiming},
     skill::{
-        Skill, SkillEffect, SkillEffectTarget, SkillHeader, SkillMeta, SkillParams, SkillType,
+        ApplyContext, Skill, SkillEffect, SkillEffectTarget, SkillHeader, SkillMeta, SkillParams,
+        SkillTags, SkillTrigger, SkillType, TriggerEvent, apply_effects,
     },
     state::{PendingCast, PendingHit, RemainedEffects, State},
     uid::Uid,
@@ -88,22 +89,24 @@ impl ExSkill {
 
         // 케이 본인은 버프 대상이 아니다.
         let effects = vec![
-            SkillEffect {
+            SkillEffect::new(
                 id,
-                timing,
-                targets: SkillEffectTarget::Student {
+                timing.clone(),
+                SkillEffectTarget::Student {
                     kind: effective_buff,
                     count: params.ally_count,
                 },
-            },
-            SkillEffect {
+            )
+            .with_scope(EffectScope::Aura),
+            SkillEffect::new(
                 id,
                 timing,
-                targets: SkillEffectTarget::Student {
+                SkillEffectTarget::Student {
                     kind: atk_buff,
                     count: params.ally_count,
                 },
-            },
+            )
+            .with_scope(EffectScope::Aura),
         ];
 
         Self {
@@ -117,7 +120,8 @@ impl ExSkill {
                 params.cost(),
                 params.duration(),
                 params.frames(),
-            ),
+            )
+            .with_tags(SkillTags::BUFF | SkillTags::SUMMON | SkillTags::EX_AREA),
             params,
         }
     }
@@ -130,7 +134,9 @@ impl SkillMeta for ExSkill {
 }
 
 impl Skill for ExSkill {
-    fn apply(&self, mut state: State, caster: &dyn Character, targets: &[&dyn Character]) -> State {
+    fn apply(&self, mut state: State, ctx: &ApplyContext<'_>) -> State {
+        let caster = ctx.caster;
+        let targets = ctx.targets;
         let sub = caster.skills()[SUB_SLOT].as_ref();
 
         // 재사용하면 작동 중인 이전 장치는 종료 처리된다. 저장 구간이 새로 시작되기 전에 끝낸다.
@@ -146,12 +152,15 @@ impl Skill for ExSkill {
         let source = self.skill_offset() as u8;
 
         // 서브 스킬의 치명 버프는 장치 작동 시작에 함께 걸린다.
-        let buffs: Vec<Effect> = self
+        let buffs: Vec<(Effect, SkillType, EffectScope)> = self
             .skill_effects()
             .iter()
-            .chain(sub.skill_effects())
-            .filter_map(|skill_effect| match skill_effect.targets {
-                SkillEffectTarget::Student { kind, .. } => Some(kind),
+            .map(|e| (self.skill_type(), e))
+            .chain(sub.skill_effects().iter().map(|e| (sub.skill_type(), e)))
+            .filter_map(|(skill_type, skill_effect)| match skill_effect.targets {
+                SkillEffectTarget::Student { kind, .. } => {
+                    Some((kind, skill_type, skill_effect.scope))
+                }
                 _ => None,
             })
             .collect();
@@ -169,13 +178,15 @@ impl Skill for ExSkill {
                 continue;
             }
 
-            let effects = target_state.remained_effects_mut();
-            effects.retain(|effect| effect.source != source);
-            effects.extend(buffs.iter().map(|&effect| RemainedEffects {
-                end_frame,
-                effect,
-                source,
-            }));
+            for &(effect, skill_type, scope) in &buffs {
+                target_state.apply_effect(RemainedEffects {
+                    end_frame,
+                    effect,
+                    source,
+                    skill_type,
+                    scope,
+                });
+            }
             allies.push(target.uid());
         }
 
@@ -212,16 +223,16 @@ impl BasicSkill {
     pub fn new(owner: Uid, name: &str, skill_offset: usize, params: params::BasicParams) -> Self {
         let id = (owner, 1);
 
-        let effects = vec![SkillEffect {
+        let effects = vec![SkillEffect::new(
             id,
-            timing: EffectTiming::Instant,
-            targets: SkillEffectTarget::Boss {
+            EffectTiming::Instant,
+            SkillEffectTarget::Boss {
                 kind: Effect::Damage {
                     coef_num: params.coef_percent,
                     coef_den: params::PERCENT_DEN,
                 },
             },
-        }];
+        )];
 
         Self {
             header: SkillHeader::new(
@@ -234,7 +245,9 @@ impl BasicSkill {
                 params.cost(),
                 params.duration(),
                 params.frames(),
-            ),
+            )
+            .with_trigger(SkillTrigger::Event(TriggerEvent::Custom))
+            .with_tags(SkillTags::SPECIAL_EFFECT),
             params,
         }
     }
@@ -247,14 +260,11 @@ impl SkillMeta for BasicSkill {
 }
 
 impl Skill for BasicSkill {
-    fn apply(
-        &self,
-        mut state: State,
-        caster: &dyn Character,
-        _targets: &[&dyn Character],
-    ) -> State {
+    fn apply(&self, mut state: State, ctx: &ApplyContext<'_>) -> State {
+        apply_effects(self, &mut state, ctx);
+
         let stored = state
-            .search_uid(caster.uid())
+            .search_uid(ctx.caster.uid())
             .expect("kei uid is not found in state")
             .extra_as::<KeiExtraState>()
             .acc_damage;
@@ -291,21 +301,24 @@ impl SubSkill {
     pub fn new(owner: Uid, name: &str, skill_offset: usize, params: params::SubParams) -> Self {
         let id = (owner, 2);
 
-        let effects = vec![SkillEffect {
-            id,
-            timing: EffectTiming::Persistent {
-                interval_frames: 0,
-                duration_frames: params.duration(),
-            },
-            targets: SkillEffectTarget::Student {
-                kind: Effect::Buff {
-                    ty: BuffKind::Crit,
-                    scale: params.crit_buff_scale,
-                    amount: 0,
+        let effects = vec![
+            SkillEffect::new(
+                id,
+                EffectTiming::Persistent {
+                    interval_frames: 0,
+                    duration_frames: params.duration(),
                 },
-                count: params.ally_count,
-            },
-        }];
+                SkillEffectTarget::Student {
+                    kind: Effect::Buff {
+                        ty: BuffKind::Crit,
+                        scale: params.crit_buff_scale,
+                        amount: 0,
+                    },
+                    count: params.ally_count,
+                },
+            )
+            .with_scope(EffectScope::Aura),
+        ];
 
         Self {
             header: SkillHeader::new(
@@ -318,15 +331,17 @@ impl SubSkill {
                 params.cost(),
                 params.duration(),
                 params.frames(),
-            ),
+            )
+            .with_trigger(SkillTrigger::Event(TriggerEvent::Custom))
+            .with_tags(SkillTags::BUFF | SkillTags::SPECIAL_EFFECT),
         }
     }
 }
 
 impl Skill for SubSkill {
-    fn apply(&self, state: State, caster: &dyn Character, targets: &[&dyn Character]) -> State {
-        let allies: Vec<Uid> = targets.iter().map(|target| target.uid()).collect();
+    fn apply(&self, state: State, ctx: &ApplyContext<'_>) -> State {
+        let allies: Vec<Uid> = ctx.targets.iter().map(|target| target.uid()).collect();
 
-        end_device(state, caster, &allies)
+        end_device(state, ctx.caster, &allies)
     }
 }

@@ -4,10 +4,9 @@
 use crate::create_boss_skill;
 use crate::perorodzilla::state::PerorodzillaState;
 use core::{
-    character::Character,
     constants::MAX_STUDENT_COUNT,
-    effect::{BuffKind, DebuffKind, Effect, EffectTiming},
-    skill::{Skill, SkillEffect, SkillEffectTarget, SkillType},
+    effect::{BuffKind, DebuffKind, Effect, EffectScope, EffectTiming},
+    skill::{ApplyContext, Skill, SkillEffect, SkillEffectTarget, SkillType, apply_effects},
     state::{State, StateData},
 };
 
@@ -264,13 +263,13 @@ create_boss_skill!(
         };
 
         let mut effects = vec![
-            SkillEffect {
+            SkillEffect::new(
                 id,
-                timing: EffectTiming::Persistent {
+                EffectTiming::Persistent {
                     interval_frames: 0,
                     duration_frames: params.def_down_duration,
                 },
-                targets: SkillEffectTarget::Student {
+                SkillEffectTarget::Student {
                     kind: Effect::Debuff {
                         ty: DebuffKind::Def,
                         scale: 0,
@@ -278,39 +277,39 @@ create_boss_skill!(
                     },
                     count: 1,
                 },
-            },
-            SkillEffect {
+            ),
+            SkillEffect::new(
                 id,
-                timing: dot_timing,
-                targets: SkillEffectTarget::Student {
+                dot_timing.clone(),
+                SkillEffectTarget::Student {
                     kind: damage_effect(params.heat_vision_percent),
                     count: 1,
                 },
-            },
+            ),
         ];
 
         // 첫 연쇄 대상만 [0]을 쓰고 나머지는 [1]을 반복.
         if params.chain_count > 0 {
             let [first, rest] = params.chain_percents;
 
-            effects.push(SkillEffect {
+            effects.push(SkillEffect::new(
                 id,
-                timing: dot_timing,
-                targets: SkillEffectTarget::Student {
+                dot_timing.clone(),
+                SkillEffectTarget::Student {
                     kind: damage_effect(first),
                     count: 1,
                 },
-            });
+            ));
 
             if params.chain_count > 1 {
-                effects.push(SkillEffect {
+                effects.push(SkillEffect::new(
                     id,
-                    timing: dot_timing,
-                    targets: SkillEffectTarget::Student {
+                    dot_timing,
+                    SkillEffectTarget::Student {
                         kind: damage_effect(rest),
                         count: params.chain_count - 1,
                     },
-                });
+                ));
             }
         }
 
@@ -318,23 +317,23 @@ create_boss_skill!(
         if params.blast_percent > 0
             && let Some(region) = params.blast_region
         {
-            effects.push(SkillEffect {
+            effects.push(SkillEffect::new(
                 id,
-                timing: EffectTiming::Instant,
-                targets: SkillEffectTarget::Land {
+                EffectTiming::Instant,
+                SkillEffectTarget::Land {
                     kind: damage_effect(params.blast_percent),
                     region,
                 },
-            });
+            ));
 
             if params.blast_atk_down_scale > 0 {
-                effects.push(SkillEffect {
+                effects.push(SkillEffect::new(
                     id,
-                    timing: EffectTiming::Persistent {
+                    EffectTiming::Persistent {
                         interval_frames: 0,
                         duration_frames: params.blast_atk_down_duration,
                     },
-                    targets: SkillEffectTarget::Land {
+                    SkillEffectTarget::Land {
                         kind: Effect::Debuff {
                             ty: DebuffKind::Atk,
                             scale: params.blast_atk_down_scale * params::PERCENT_TO_SCALE,
@@ -342,19 +341,15 @@ create_boss_skill!(
                         },
                         region,
                     },
-                });
+                ));
             }
         }
 
         effects
     },
     {
-        fn apply(
-            &self,
-            state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, mut state: State, ctx: &ApplyContext<'_>) -> State {
+            apply_effects(self, &mut state, ctx);
             state
         }
     }
@@ -369,23 +364,23 @@ create_boss_skill!(
         let mut effects = Vec::new();
 
         if let Some(region) = params.aqua_ball_region {
-            effects.push(SkillEffect {
+            effects.push(SkillEffect::new(
                 id,
-                timing: EffectTiming::Instant,
-                targets: SkillEffectTarget::Land {
+                EffectTiming::Instant,
+                SkillEffectTarget::Land {
                     kind: damage_effect(params.aqua_ball_percent),
                     region,
                 },
-            });
+            ));
 
             if params.aqua_ball_def_down {
-                effects.push(SkillEffect {
+                effects.push(SkillEffect::new(
                     id,
-                    timing: EffectTiming::Persistent {
+                    EffectTiming::Persistent {
                         interval_frames: 0,
                         duration_frames: params.def_down_duration,
                     },
-                    targets: SkillEffectTarget::Land {
+                    SkillEffectTarget::Land {
                         kind: Effect::Debuff {
                             ty: DebuffKind::Def,
                             scale: 0,
@@ -393,19 +388,15 @@ create_boss_skill!(
                         },
                         region,
                     },
-                });
+                ));
             }
         }
 
         effects
     },
     {
-        fn apply(
-            &self,
-            state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, mut state: State, ctx: &ApplyContext<'_>) -> State {
+            apply_effects(self, &mut state, ctx);
             state
         }
     }
@@ -417,21 +408,16 @@ create_boss_skill!(
     SkillType::Ex,
     2,
     effects(id, _params) {
-        vec![SkillEffect {
+        vec![SkillEffect::new(
             id,
-            timing: EffectTiming::Instant,
-            targets: SkillEffectTarget::Oneself {
+            EffectTiming::Instant,
+            SkillEffectTarget::Oneself {
                 kind: Effect::new_other(Self::other_apply),
             },
-        }]
+        )]
     },
     {
-        fn apply(
-            &self,
-            mut state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, mut state: State, _ctx: &ApplyContext<'_>) -> State {
             summon_minion_wave(state.boss_mut(), self.params)
                 .expect("perorodzilla boss must carry its state");
             state
@@ -455,34 +441,29 @@ create_boss_skill!(
     SkillType::Ex,
     3,
     effects(id, params) {
-        let mut effects = vec![SkillEffect {
+        let mut effects = vec![SkillEffect::new(
             id,
-            timing: EffectTiming::Instant,
-            targets: SkillEffectTarget::Oneself {
+            EffectTiming::Instant,
+            SkillEffectTarget::Oneself {
                 kind: Effect::new_other(Self::other_apply),
             },
-        }];
+        )];
 
         if params.knockback_on_groggy {
-            effects.push(SkillEffect {
+            effects.push(SkillEffect::new(
                 id,
-                timing: EffectTiming::Instant,
-                targets: SkillEffectTarget::Student {
+                EffectTiming::Instant,
+                SkillEffectTarget::Student {
                     kind: Effect::Move,
                     count: MAX_STUDENT_COUNT as u8,
                 },
-            });
+            ));
         }
 
         effects
     },
     {
-        fn apply(
-            &self,
-            mut state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, mut state: State, _ctx: &ApplyContext<'_>) -> State {
             let params = self.params;
             let is_groggy = absorb_minion_wave(state.boss_mut(), params)
                 .expect("perorodzilla boss must carry its state");
@@ -511,22 +492,17 @@ create_boss_skill!(
     SkillType::Ex,
     4,
     effects(id, params) {
-        vec![SkillEffect {
+        vec![SkillEffect::new(
             id,
-            timing: EffectTiming::Instant,
-            targets: SkillEffectTarget::Student {
+            EffectTiming::Instant,
+            SkillEffectTarget::Student {
                 kind: damage_effect(params.hyper_spiral_percent),
                 count: MAX_STUDENT_COUNT as u8,
             },
-        }]
+        )]
     },
     {
-        fn apply(
-            &self,
-            mut state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, mut state: State, ctx: &ApplyContext<'_>) -> State {
             let boss = state.boss_mut();
 
             // 게이지를 소모하는 쪽이 여기이므로 시전 조건을 직접 확인한다.
@@ -534,6 +510,7 @@ create_boss_skill!(
                 boss.extra_as_mut::<PerorodzillaState>().atg_percent = 0;
             }
 
+            apply_effects(self, &mut state, ctx);
             state
         }
     }
@@ -551,29 +528,28 @@ create_boss_skill!(
         if scale == 0 {
             Vec::new()
         } else {
-            vec![SkillEffect {
-                id,
-                timing: EffectTiming::Persistent {
-                    interval_frames: 0,
-                    duration_frames: u16::MAX,
-                },
-                targets: SkillEffectTarget::Oneself {
-                    kind: Effect::Buff {
-                        ty: BuffKind::MysticEffectiveness,
-                        scale,
-                        amount: 0,
+            vec![
+                SkillEffect::new(
+                    id,
+                    EffectTiming::Persistent {
+                        interval_frames: 0,
+                        duration_frames: u16::MAX,
                     },
-                },
-            }]
+                    SkillEffectTarget::Oneself {
+                        kind: Effect::Buff {
+                            ty: BuffKind::MysticEffectiveness,
+                            scale,
+                            amount: 0,
+                        },
+                    },
+                )
+                .with_scope(EffectScope::Unique),
+            ]
         }
     },
     {
-        fn apply(
-            &self,
-            state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, mut state: State, ctx: &ApplyContext<'_>) -> State {
+            apply_effects(self, &mut state, ctx);
             state
         }
     }

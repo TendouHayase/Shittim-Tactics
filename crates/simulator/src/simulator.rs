@@ -4,14 +4,15 @@ use error::Error;
 
 use core::{
     actions::ActionContext,
-    base::BaseStats,
     boss::Boss,
     character::Character,
     constants::{COST_UNIT, MAX_COST, STUDENT_SKILL_COUNT},
-    damage::{Damage, DamageDist, DamageMode},
-    effect::{Effect, EffectTiming},
-    skill::{Region, Skill, SkillEffect, SkillEffectTarget, SkillType},
-    state::{PendingCast, PendingHit, State, StateData},
+    damage::{DamageDist, DamageMode},
+    skill::{
+        ApplyContext, Region, Skill, SkillEffectTarget, SkillTrigger, SkillType, TargetSpec,
+        current_stats,
+    },
+    state::{PendingCast, State, StateData},
     student::Student,
     uid::{SkillUid, Uid},
     utils::{Position, euclidean_distance, is_inside},
@@ -26,9 +27,6 @@ pub struct Simulator {
 
     limit_ticks: u16,
 
-    // 10000이 초당 1코스트.
-    cost_per_second: u32,
-
     damage_mode: DamageMode,
 
     initial_skill_queue: VecDeque<SkillUid>,
@@ -38,18 +36,11 @@ pub struct Simulator {
 
 impl Simulator {
     pub fn new(params: Scenario) -> Self {
-        let cost_per_second = params
-            .students
-            .iter()
-            .map(|student| student.stats().cost_recovery as u32)
-            .sum();
-
         Self {
             students: params.students,
             boss: params.boss,
             skills: params.skills,
             limit_ticks: params.limit_ticks,
-            cost_per_second,
             damage_mode: params.damage_mode,
             initial_skill_queue: params.initial_skill_queue.into(),
             min_input_interval: params.min_input_interval,
@@ -78,18 +69,78 @@ impl Simulator {
         );
         *boss.damage_taken_mut() = DamageDist::for_mode(self.damage_mode);
 
-        State::new(&students, boss, 0, 0, self.initial_skill_queue.clone())
+        let mut state = State::new(&students, boss, 0, 0, self.initial_skill_queue.clone());
+
+        // 전투 시작 시 패시브 스킬을 적용하고 주기 스킬의 첫 발동을 예약한다.
+        for skill in &self.skills {
+            match skill.trigger() {
+                SkillTrigger::Passive => {
+                    let action = ActionContext {
+                        caster: skill.owner_uid(),
+                        targets: resolve_targets(&state, skill.as_ref()),
+                        skill: skill.uid(),
+                    };
+                    if let Ok(next) = self.land_cast(state.clone(), &action) {
+                        state = next;
+                    }
+                }
+                SkillTrigger::Periodic {
+                    initial_delay_frames,
+                    ..
+                } => {
+                    let frame = initial_delay_frames.saturating_add(skill.frames());
+                    if !self.is_time_over(frame) {
+                        state.schedule_cast(PendingCast {
+                            frame,
+                            action: ActionContext {
+                                caster: skill.owner_uid(),
+                                targets: resolve_targets(&state, skill.as_ref()),
+                                skill: skill.uid(),
+                            },
+                        });
+                    }
+                }
+                SkillTrigger::Manual | SkillTrigger::Event(_) => {}
+            }
+        }
+
+        state.settle_hits();
+        state
     }
 
     pub fn legal_actions(&self, state: &State) -> Vec<ActionContext> {
-        self.hand(state)
+        let mut actions = Vec::new();
+
+        for skill in self
+            .hand(state)
             .filter(|skill| self.ticks_until_ready(state, *skill) == Some(0))
-            .map(|skill| ActionContext {
-                caster: skill.owner_uid(),
-                targets: resolve_targets(state, skill),
-                skill: skill.uid(),
-            })
-            .collect()
+        {
+            match skill.target_spec() {
+                TargetSpec::Auto => actions.push(ActionContext {
+                    caster: skill.owner_uid(),
+                    targets: resolve_targets(state, skill),
+                    skill: skill.uid(),
+                }),
+                TargetSpec::Boss => actions.push(ActionContext {
+                    caster: skill.owner_uid(),
+                    targets: vec![state.boss().uid()],
+                    skill: skill.uid(),
+                }),
+                TargetSpec::SelectStudent { include_self } => {
+                    for student in state.students() {
+                        if include_self || student.uid() != skill.owner_uid() {
+                            actions.push(ActionContext {
+                                caster: skill.owner_uid(),
+                                targets: vec![student.uid()],
+                                skill: skill.uid(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        actions
     }
 
     pub fn apply(&self, mut state: State, action: &ActionContext) -> Result<State, Error> {
@@ -144,8 +195,41 @@ impl Simulator {
             .map(|&tgt| self.character_by_uid(tgt).ok_or(Error::NotFound))
             .collect::<Result<Vec<&dyn Character>, Error>>()?;
 
-        let mut state = skill.apply(state, caster, &targets);
-        self.schedule_boss_hits(&mut state, skill, caster);
+        let students: Vec<&dyn Character> = self
+            .students
+            .iter()
+            .map(|student| student as &dyn Character)
+            .collect();
+
+        let ctx = ApplyContext {
+            caster,
+            targets: &targets,
+            boss: &self.boss,
+            students: &students,
+            damage_mode: self.damage_mode,
+            terrain: self.boss.stats.terrain,
+        };
+
+        let mut state = skill.apply(state, &ctx);
+
+        // 주기 스킬이면 다음 발동 시각을 예약한다.
+        if let SkillTrigger::Periodic {
+            interval_frames, ..
+        } = skill.trigger()
+            && interval_frames > 0
+        {
+            let next_frame = state.frames().saturating_add(interval_frames);
+            if !self.is_time_over(next_frame) {
+                state.schedule_cast(PendingCast {
+                    frame: next_frame,
+                    action: ActionContext {
+                        caster: skill.owner_uid(),
+                        targets: resolve_targets(&state, skill),
+                        skill: skill.uid(),
+                    },
+                });
+            }
+        }
 
         Ok(state)
     }
@@ -153,6 +237,7 @@ impl Simulator {
     pub fn advance(&self, state: &State, delta_ticks: u16) -> Result<State, Error> {
         // next_event_frames가 u16::MAX를 돌려줄 수 있어 그냥 더하면 넘침.
         let end_tick = state.frames.saturating_add(delta_ticks);
+        let cost_per_second = self.current_cost_per_second(state);
 
         // 구간 안에 시작하고 끝나는 효과도 만료되도록 tick_down보다 먼저 적용한다.
         let mut next = self.land_casts(state.clone(), end_tick)?;
@@ -163,7 +248,7 @@ impl Simulator {
         }
 
         next.frames = end_tick;
-        next.cost = regenerated_cost(next.cost, delta_ticks, self.cost_per_second);
+        next.cost = regenerated_cost(next.cost, delta_ticks, cost_per_second);
         next.settle_hits();
 
         Ok(next)
@@ -183,6 +268,14 @@ impl Simulator {
         self.limit_ticks <= ticks
     }
 
+    /// Current party cost recovery rate per second (10,000 = 1.0 cost/s), including active buffs.
+    pub fn current_cost_per_second(&self, state: &State) -> u32 {
+        self.students
+            .iter()
+            .map(|student| current_stats(state, student).cost_recovery as u32)
+            .sum()
+    }
+
     fn hand<'a>(&'a self, state: &'a State) -> impl Iterator<Item = &'a dyn Skill> + 'a {
         state.hand().filter_map(|uid| self.lookup_skill(uid))
     }
@@ -192,43 +285,10 @@ impl Simulator {
         let data = state.search_uid(skill.owner_uid())?;
         let cooldown = *data.cooldowns().get(cooldown_slot(owner, skill)?)?;
         let input_wait = state.next_input_frame.saturating_sub(state.frames());
+        let cost_per_second = self.current_cost_per_second(state);
 
-        ticks_until_ready(cooldown, skill.cost(), state.cost(), self.cost_per_second)
+        ticks_until_ready(cooldown, skill.cost(), state.cost(), cost_per_second)
             .map(|ticks| ticks.max(input_wait))
-    }
-
-    // 스킬의 데미지는 여기서 일괄 예약하므로 Skill::apply에서 다시 넣으면 이중 계산된다.
-    fn schedule_boss_hits(&self, state: &mut State, skill: &dyn Skill, caster: &dyn Character) {
-        // 보스 분포만 추적한다. 학생 체력은 회복 상한과 사망 때문에 단순 합성곱이 아니다.
-        if caster.uid() == self.boss.uid() {
-            return;
-        }
-
-        let caster_coord = coordinate_of(state, caster.uid());
-        let boss_coord = state.boss().coordinate();
-        let first_frame = state.frames();
-        let caster_stats = current_stats(state, caster);
-        let boss_stats = current_stats(state, &self.boss);
-
-        for skill_effect in skill.skill_effects() {
-            let Some((coef_num, coef_den)) = boss_hit_coef(skill_effect, boss_coord, caster_coord)
-            else {
-                continue;
-            };
-
-            // 틱뎀도 타격마다 다시 계산하지 않고 시전 완료 시점의 스탯으로 고정한다.
-            let damage =
-                Damage::attack_damage(&caster_stats, &boss_stats, coef_num as u64, coef_den as u64);
-            let damage = self.damage_mode.resolve(damage);
-
-            for frame in hit_frames(skill_effect.timing, first_frame) {
-                state.schedule_hit(PendingHit {
-                    frame,
-                    damage,
-                    source: skill.uid(),
-                });
-            }
-        }
     }
 
     pub fn lookup_skill(&self, uid: SkillUid) -> Option<&dyn Skill> {
@@ -328,22 +388,6 @@ fn tick_down(data: &mut StateData, delta_ticks: u16, end_tick: u16) {
         .retain(|effect| effect.end_frame > end_tick);
 }
 
-fn current_stats(state: &State, character: &dyn Character) -> BaseStats {
-    let now = state.frames();
-    let effects = state
-        .search_uid(character.uid())
-        .map(|data| data.remained_effects())
-        .unwrap_or_default();
-
-    // 시전 완료는 tick_down 전에 처리되므로 이미 끝난 효과가 목록에 남아 있을 수 있다.
-    character.stats().with_effects(
-        effects
-            .iter()
-            .filter(|remained| remained.end_frame > now)
-            .map(|remained| remained.effect),
-    )
-}
-
 fn coordinate_of(state: &State, uid: Uid) -> Position {
     state
         .search_uid(uid)
@@ -359,8 +403,11 @@ fn resolve_targets(state: &State, skill: &dyn Skill) -> Vec<Uid> {
 
     for skill_effect in skill.skill_effects() {
         match skill_effect.targets {
-            // 캐스터 자신에 대한 효과는 `Skill::apply`의 caster 인자로 처리
-            SkillEffectTarget::Oneself { .. } => {}
+            // 캐스터 자신이나 apply_effects 내부에서 해결되는 대상은 여기서 중복 추가하지 않는다.
+            SkillEffectTarget::Oneself { .. }
+            | SkillEffectTarget::Selected { .. }
+            | SkillEffectTarget::AutoStudent { .. }
+            | SkillEffectTarget::AllStudents { .. } => {}
 
             SkillEffectTarget::Student { count, .. } => {
                 targets.extend(nearest_students(state, caster_id, caster_coord, count));
@@ -406,33 +453,287 @@ fn units_inside(state: &State, region: Region, caster_coord: Position) -> Vec<Ui
         .collect()
 }
 
-// 틱뎀의 첫 틱은 타격 시각에 들어간다. 지속 구간은 효과와 같은 [시작, 시작 + 지속)이다.
-fn hit_frames(timing: EffectTiming, first_frame: u16) -> Vec<u16> {
-    match timing {
-        EffectTiming::Persistent {
-            interval_frames,
-            duration_frames,
-        } if interval_frames != 0 => (0..duration_frames)
-            .step_by(interval_frames as usize)
-            .map(|offset| first_frame.saturating_add(offset))
-            .collect(),
-        _ => vec![first_frame],
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::{
+        base::BaseStats,
+        boss::{Boss, stats::BossStats},
+        difficulty::Difficulty,
+        effect::{BuffKind, Effect, EffectTiming},
+        skill::{SkillEffect, SkillHeader, SkillTags, StandardSkill},
+        student::{Student, spec::StudentSpec, stats::StudentStats},
+        table::gear::GearKind,
+        terrains::Terrain,
+        types::{ArmorType, AttackType},
+    };
 
-fn boss_hit_coef(
-    skill_effect: &SkillEffect,
-    boss_coord: Position,
-    caster_coord: Position,
-) -> Option<(u16, u16)> {
-    match skill_effect.targets {
-        SkillEffectTarget::Boss {
-            kind: Effect::Damage { coef_num, coef_den },
-        } => Some((coef_num, coef_den)),
-        SkillEffectTarget::Land {
-            kind: Effect::Damage { coef_num, coef_den },
-            region,
-        } if is_inside(boss_coord, region, caster_coord) => Some((coef_num, coef_den)),
-        _ => None,
+    fn test_stats(atk: u32, cost_recovery: u16) -> BaseStats {
+        BaseStats::builder()
+            .hp(100_000)
+            .atk(atk)
+            .def(0)
+            .healing(1_000)
+            .accuracy(1_000)
+            .evasion(100)
+            .crit(0)
+            .crit_res(0)
+            .crit_dmg(20_000)
+            .crit_dmg_res(5_000)
+            .stability(1_000)
+            .stability_rate(10_000)
+            .normal_attack_range(650)
+            .mag_count(5)
+            .cost_recovery(cost_recovery)
+            .attack_type(AttackType::Normal)
+            .armor_type(ArmorType::Normal)
+            .explosive_effectiveness(10_000)
+            .piercing_effectiveness(10_000)
+            .corrosive_effectiveness(10_000)
+            .mystic_effectiveness(10_000)
+            .sonic_effectiveness(10_000)
+            .build()
+    }
+
+    fn dummy_student(id: u64, atk: u32, skills: Vec<Arc<dyn Skill>>) -> Student {
+        let spec = StudentSpec::builder()
+            .uid(Uid::new(id))
+            .name(format!("Student{id}"))
+            .level(90)
+            .star(5)
+            .skill_levels([5, 10, 10, 10])
+            .weapon_level(0)
+            .weapon_star(0)
+            .bond_level(1)
+            .alter_bond_levels(Vec::new())
+            .gear_kinds([GearKind::Hat, GearKind::Hairpin, GearKind::Wristwatch])
+            .gear_tiers([0, 0, 0])
+            .gear_levels([0, 0, 0])
+            .talent_levels([0, 0, 0])
+            .unique_item_level(None)
+            .build();
+
+        Student {
+            stats: StudentStats {
+                student_stats: spec,
+                base_stats: test_stats(atk, 700),
+            },
+            skills,
+            extra: None,
+        }
+    }
+
+    fn dummy_boss(hp: u64) -> Boss {
+        let mut base = test_stats(1_000, 700);
+        base.hp = hp;
+        Boss {
+            stats: BossStats::builder()
+                .name("DummyBoss".to_string())
+                .id(u32::MAX)
+                .base_stats(base)
+                .terrain(Terrain::Outdoor)
+                .groggy_gauge(1_000_000)
+                .groggy_duration(10)
+                .difficulty(Difficulty::Normal)
+                .phase_switching_hp([0, 0, 0])
+                .build(),
+            skills: Vec::new(),
+            extra: None,
+        }
+    }
+
+    #[test]
+    fn standard_skill_select_student_passive_periodic_and_multihit_work_together() {
+        let dealer_uid = Uid::new(1);
+        let buffer_uid = Uid::new(2);
+
+        // Skill 0: Buffer EX (SelectStudent, +50% EX skill dmg dealt for 300 ticks, cost 2)
+        let buffer_ex: Arc<dyn Skill> = Arc::new(StandardSkill::new(
+            SkillHeader::new(
+                buffer_uid,
+                0,
+                "ExDmgBuff",
+                0,
+                SkillType::Ex,
+                vec![
+                    SkillEffect::new(
+                        (buffer_uid, 0),
+                        EffectTiming::Persistent {
+                            interval_frames: 0,
+                            duration_frames: 300,
+                        },
+                        SkillEffectTarget::Selected {
+                            kind: Effect::Buff {
+                                ty: BuffKind::ExSkillDmgDealt,
+                                scale: 5_000,
+                                amount: 0,
+                            },
+                        },
+                    ),
+                ],
+                2,
+                300,
+                0,
+            )
+            .with_target_spec(TargetSpec::SelectStudent {
+                include_self: false,
+            })
+            .with_tags(SkillTags::BUFF | SkillTags::SPECIAL_STUDENT_BUFF),
+        ));
+
+        // Skill 1: Buffer Passive Sub (+20% cost recovery for all students)
+        let buffer_sub: Arc<dyn Skill> = Arc::new(StandardSkill::new(
+            SkillHeader::new(
+                buffer_uid,
+                2,
+                "CostRecoverySub",
+                1,
+                SkillType::Sub,
+                vec![
+                    SkillEffect::new(
+                        (buffer_uid, 2),
+                        EffectTiming::Persistent {
+                            interval_frames: 0,
+                            duration_frames: u16::MAX,
+                        },
+                        SkillEffectTarget::AllStudents {
+                            kind: Effect::Buff {
+                                ty: BuffKind::CostRecovery,
+                                scale: 2_000,
+                                amount: 0,
+                            },
+                            include_self: true,
+                        },
+                    ),
+                ],
+                0,
+                u16::MAX,
+                0,
+            )
+            .with_trigger(SkillTrigger::Passive)
+            .with_tags(SkillTags::BUFF | SkillTags::SPECIAL_STUDENT_BUFF),
+        ));
+
+        // Skill 2: Dealer EX (Boss, 2-hit MultiHit at +10 and +20 frames, 100% each, cost 3)
+        let dealer_ex: Arc<dyn Skill> = Arc::new(StandardSkill::new(
+            SkillHeader::new(
+                dealer_uid,
+                0,
+                "TwoHitEx",
+                2,
+                SkillType::Ex,
+                vec![SkillEffect::new(
+                    (dealer_uid, 0),
+                    EffectTiming::MultiHit {
+                        offsets: vec![10, 20],
+                    },
+                    SkillEffectTarget::Boss {
+                        kind: Effect::Damage {
+                            coef_num: 100,
+                            coef_den: 100,
+                        },
+                    },
+                )],
+                3,
+                0,
+                0,
+            )
+            .with_target_spec(TargetSpec::Boss),
+        ));
+
+        // Skill 3: Dealer Periodic Basic (100% ATK at frame 50 and every 50 frames)
+        let dealer_basic: Arc<dyn Skill> = Arc::new(StandardSkill::new(
+            SkillHeader::new(
+                dealer_uid,
+                1,
+                "PeriodicBasic",
+                3,
+                SkillType::Basic,
+                vec![SkillEffect::new(
+                    (dealer_uid, 1),
+                    EffectTiming::Instant,
+                    SkillEffectTarget::Boss {
+                        kind: Effect::Damage {
+                            coef_num: 100,
+                            coef_den: 100,
+                        },
+                    },
+                )],
+                0,
+                0,
+                0,
+            )
+            .with_trigger(SkillTrigger::Periodic {
+                initial_delay_frames: 50,
+                interval_frames: 50,
+            }),
+        ));
+
+        let mut students = vec![
+            dummy_student(1, 10_000, vec![dealer_ex.clone(), dealer_basic.clone()]),
+            dummy_student(2, 1_000, vec![buffer_ex.clone(), buffer_sub.clone()]),
+        ];
+        for id in 3..=6 {
+            students.push(dummy_student(id, 1_000, Vec::new()));
+        }
+
+        let skills = vec![
+            buffer_ex.clone(),
+            buffer_sub.clone(),
+            dealer_ex.clone(),
+            dealer_basic.clone(),
+        ];
+
+        let sim = Simulator::new(Scenario {
+            students,
+            boss: dummy_boss(1_000_000),
+            skills,
+            limit_ticks: 600,
+            damage_mode: DamageMode::Deterministic,
+            initial_skill_queue: vec![buffer_ex.uid(), dealer_ex.uid()],
+            min_input_interval: 0,
+        });
+
+        let mut state = sim.initial_state();
+
+        // Passive Sub boosts 6 * 700 = 4200 cost_recovery by +20% -> 6 * 840 = 5040.
+        assert_eq!(sim.current_cost_per_second(&state), 5_040);
+
+        // Advance 300 ticks (10s):
+        // - Cost gained = 300 * 5040 = 1_512_000 (5.04 cost, enough for cost 2 + cost 3).
+        // - PeriodicBasic fires at frames 50, 100, 150, 200, 250, 300 => 6 * 10_000 = 60_000.
+        state = sim.advance(&state, 300).unwrap();
+        assert_eq!(state.boss().damage_taken().max(), 60_000);
+
+        // SelectStudent { include_self: false } produces 5 branches for buffer_ex (all except self)
+        // plus 1 branch for dealer_ex (TargetSpec::Boss) = 6 actions total.
+        let legal = sim.legal_actions(&state);
+        let buffer_actions: Vec<&ActionContext> = legal
+            .iter()
+            .filter(|a| a.skill == buffer_ex.uid())
+            .collect();
+        assert_eq!(buffer_actions.len(), 5);
+
+        // Buff the dealer, then cast dealer's 2-hit EX.
+        let buff_dealer = buffer_actions
+            .into_iter()
+            .find(|a| a.targets == vec![dealer_uid])
+            .unwrap()
+            .clone();
+        state = sim.apply(state, &buff_dealer).unwrap();
+
+        let cast_dealer_ex = sim
+            .legal_actions(&state)
+            .into_iter()
+            .find(|a| a.skill == dealer_ex.uid())
+            .unwrap();
+        state = sim.apply(state, &cast_dealer_ex).unwrap();
+
+        // Hits land at +10 (frame 310) and +20 (frame 320). Each hit = 10_000 * 1.5 (EX buff) = 15_000.
+        state = sim.advance(&state, 10).unwrap();
+        assert_eq!(state.boss().damage_taken().max(), 75_000);
+
+        state = sim.advance(&state, 10).unwrap();
+        assert_eq!(state.boss().damage_taken().max(), 90_000);
     }
 }

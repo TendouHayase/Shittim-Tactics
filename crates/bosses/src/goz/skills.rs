@@ -1,7 +1,6 @@
 use crate::create_boss_skill;
 use core::{
-    character::Character,
-    skill::{Skill, SkillType},
+    skill::{ApplyContext, Skill, SkillType},
     state::{State, StateData},
 };
 
@@ -20,12 +19,7 @@ pub mod params {
 create_boss_skill!(GozNowYouSeeUs, params: (), SkillType::Ex, 0, effects(_id, _params) {
     todo!()
 }, {
-    fn apply(
-        &self,
-        _state: State,
-        _caster: &dyn Character,
-        _targets: &[&dyn Character],
-    ) -> State {
+    fn apply(&self, _state: State, _ctx: &ApplyContext<'_>) -> State {
         todo!()
     }
 });
@@ -49,12 +43,7 @@ create_boss_skill!(
         todo!()
     },
     {
-        fn apply(
-            &self,
-            _state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, _state: State, _ctx: &ApplyContext<'_>) -> State {
             todo!()
         }
     }
@@ -177,12 +166,7 @@ create_boss_skill!(
             // }
     },
     {
-        fn apply(
-            &self,
-            _state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, _state: State, _ctx: &ApplyContext<'_>) -> State {
             todo!()
         }
     }

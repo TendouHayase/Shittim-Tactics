@@ -1,7 +1,9 @@
 use core::{
-    character::Character,
     effect::{Effect, EffectTiming},
-    skill::{Region, Skill, SkillEffect, SkillEffectTarget, SkillHeader, SkillMeta, SkillType},
+    skill::{
+        ApplyContext, Region, Skill, SkillEffect, SkillEffectTarget, SkillHeader, SkillMeta,
+        SkillTags, SkillType, TargetSpec, apply_effects,
+    },
     state::State,
     uid::Uid,
 };
@@ -62,7 +64,9 @@ impl ExSkill {
             params.cost,
             params.duration,
             params.frames,
-        );
+        )
+        .with_target_spec(TargetSpec::Boss)
+        .with_tags(SkillTags::EX_AREA);
 
         Self { header }
     }
@@ -75,22 +79,8 @@ impl SkillMeta for ExSkill {
 }
 
 impl Skill for ExSkill {
-    fn apply(
-        &self,
-        mut state: State,
-        _caster: &dyn Character,
-        targets: &[&dyn Character],
-    ) -> State {
-        debug_assert!(targets.len() == 1);
-
-        let target_char = targets[0];
-
-        let target = state
-            .search_uid_mut(target_char.uid())
-            .expect("target uid not found");
-
-        let _target_coor = target.coordinate();
-
+    fn apply(&self, mut state: State, ctx: &ApplyContext<'_>) -> State {
+        apply_effects(self, &mut state, ctx);
         state
     }
 }

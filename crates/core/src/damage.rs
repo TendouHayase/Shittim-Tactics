@@ -7,6 +7,7 @@ use crate::{
     damage::utils::{
         apply_def, crit_damage_coefficient, crit_rate_fraction, stability_coefficient,
     },
+    skill::SkillType,
     types::{AttackType, damage_scale, is_weak},
 };
 
@@ -141,6 +142,28 @@ impl Damage {
             crit_num: crit.0,
             crit_den: crit.1,
         }
+    }
+
+    /// Like [`attack_damage`](Self::attack_damage), plus skill-type modifiers
+    /// (`ex_skill_dmg_dealt` / `ex_skill_dmg_resist` when `skill_type == SkillType::Ex`).
+    pub fn skill_damage(
+        src: &BaseStats,
+        tgt: &BaseStats,
+        skill_type: SkillType,
+        scale_num: u64,
+        scale_den: u64,
+    ) -> Damage {
+        let mut dmg = Self::attack_damage(src, tgt, scale_num, scale_den);
+        if skill_type == SkillType::Ex {
+            let dealt = src.ex_skill_dmg_dealt as u128;
+            let res = 20_000u128.saturating_sub(tgt.ex_skill_dmg_resist as u128);
+            let scale = |v: u64| ((v as u128 * dealt / 10_000) * res / 10_000) as u64;
+            dmg.normal.min = scale(dmg.normal.min);
+            dmg.normal.max = scale(dmg.normal.max);
+            dmg.crit.min = scale(dmg.crit.min);
+            dmg.crit.max = scale(dmg.crit.max);
+        }
+        dmg
     }
 }
 

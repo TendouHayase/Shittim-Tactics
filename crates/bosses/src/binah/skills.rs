@@ -3,9 +3,8 @@
 
 use crate::create_boss_skill;
 use core::{
-    character::Character,
     effect::{DebuffKind, Effect, EffectTiming},
-    skill::{SkillEffect, SkillEffectTarget, SkillType},
+    skill::{ApplyContext, SkillEffect, SkillEffectTarget, SkillType, apply_effects},
     state::State,
 };
 
@@ -210,34 +209,29 @@ create_boss_skill!(
     0,
     effects(id, params) {
         vec![
-            SkillEffect {
+            SkillEffect::new(
                 id,
-                timing: EffectTiming::Instant,
-                targets: SkillEffectTarget::Land {
+                EffectTiming::Instant,
+                SkillEffectTarget::Land {
                     kind: damage_effect(params.instant_percent),
                     region: params.region,
                 },
-            },
-            SkillEffect {
+            ),
+            SkillEffect::new(
                 id,
-                timing: EffectTiming::Persistent {
+                EffectTiming::Persistent {
                     interval_frames: params.dot_interval,
                     duration_frames: params.dot_duration,
                 },
-                targets: SkillEffectTarget::Land {
+                SkillEffectTarget::Land {
                     kind: damage_effect(params.dot_percent),
                     region: params.region,
                 },
-            },
+            ),
         ]
     },
     {
-        fn apply(
-            &self,
-            _state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, _state: State, _ctx: &ApplyContext<'_>) -> State {
             todo!()
         }
     }
@@ -249,33 +243,31 @@ create_boss_skill!(
     SkillType::Ex,
     1,
     effects(id, params) {
-        let mut effects = vec![SkillEffect {
+        let mut effects = vec![SkillEffect::new(
             id,
-            timing: EffectTiming::Instant,
-            targets: SkillEffectTarget::Student {
+            EffectTiming::Instant,
+            SkillEffectTarget::Student {
                 kind: damage_effect(params.all_percent),
                 count: params::ON_FIELD_COUNT,
             },
-        }];
+        )];
 
-        effects.extend(params.nearest_percents.iter().map(|&percent| SkillEffect {
-            id,
-            timing: EffectTiming::Instant,
-            targets: SkillEffectTarget::Student {
-                kind: damage_effect(percent),
-                count: 1,
-            },
+        effects.extend(params.nearest_percents.iter().map(|&percent| {
+            SkillEffect::new(
+                id,
+                EffectTiming::Instant,
+                SkillEffectTarget::Student {
+                    kind: damage_effect(percent),
+                    count: 1,
+                },
+            )
         }));
 
         effects
     },
     {
-        fn apply(
-            &self,
-            state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, mut state: State, ctx: &ApplyContext<'_>) -> State {
+            apply_effects(self, &mut state, ctx);
             state
         }
     }
@@ -288,13 +280,13 @@ create_boss_skill!(
     2,
     effects(id, params) {
         vec![
-            SkillEffect {
+            SkillEffect::new(
                 id,
-                timing: EffectTiming::Persistent {
+                EffectTiming::Persistent {
                     interval_frames: 0,
                     duration_frames: params.def_down_duration,
                 },
-                targets: SkillEffectTarget::Student {
+                SkillEffectTarget::Student {
                     kind: Effect::Debuff {
                         ty: DebuffKind::Def,
                         scale: params.def_down_scale * params::PERCENT_TO_SCALE,
@@ -302,24 +294,20 @@ create_boss_skill!(
                     },
                     count: params.count,
                 },
-            },
-            SkillEffect {
+            ),
+            SkillEffect::new(
                 id,
-                timing: EffectTiming::Instant,
-                targets: SkillEffectTarget::Student {
+                EffectTiming::Instant,
+                SkillEffectTarget::Student {
                     kind: damage_effect(params.percent),
                     count: params.count,
                 },
-            },
+            ),
         ]
     },
     {
-        fn apply(
-            &self,
-            state: State,
-            _caster: &dyn Character,
-            _targets: &[&dyn Character],
-        ) -> State {
+        fn apply(&self, mut state: State, ctx: &ApplyContext<'_>) -> State {
+            apply_effects(self, &mut state, ctx);
             state
         }
     }

@@ -18,13 +18,73 @@ pub enum CCEffect {
 // TODO
 pub enum SpecialStatusEffect {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// How a status effect is applied/scoped, used together with `SkillType` (skill slot) and
+/// [`Effect`] (buff/debuff/CC + stat) to determine whether two effects overwrite or stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectScope {
+    /// Self-targeted buff/debuff.
+    SelfOnly,
+    /// Standard targeted buff/debuff, whether single-target or AoE (e.g. Himari, Camp Hare, Kotama, Ako).
+    #[default]
+    Targeted,
+    /// Persistent aura / zone / summon field (e.g. S.Hoshino EX, Kei amplifier).
+    Aura,
+    /// Party-wide / global effect (e.g. Special student Sub buffs).
+    All,
+    /// Independent slot that only refreshes against the same `source` skill.
+    Unique,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EffectTiming {
+    /// Applied once when the cast lands (offset 0).
     Instant,
+    /// Applied once at `offset_frames` ticks after the cast lands.
+    Delayed { offset_frames: u16 },
+    /// Applied once per tick offset in `offsets` after the cast lands.
+    MultiHit { offsets: Vec<u16> },
+    /// Repeated every `interval_frames` over `[0, duration_frames)`, or held continuously for
+    /// `duration_frames` when `interval_frames == 0`.
     Persistent {
         interval_frames: u16,
         duration_frames: u16,
     },
+}
+
+impl EffectTiming {
+    /// Returns the absolute frames on which hits/triggers land relative to `first_frame`.
+    pub fn hit_frames(&self, first_frame: u16) -> Vec<u16> {
+        match self {
+            EffectTiming::Instant => vec![first_frame],
+            EffectTiming::Delayed { offset_frames } => {
+                vec![first_frame.saturating_add(*offset_frames)]
+            }
+            EffectTiming::MultiHit { offsets } => offsets
+                .iter()
+                .map(|&offset| first_frame.saturating_add(offset))
+                .collect(),
+            EffectTiming::Persistent {
+                interval_frames,
+                duration_frames,
+            } if *interval_frames != 0 => (0..*duration_frames)
+                .step_by(*interval_frames as usize)
+                .map(|offset| first_frame.saturating_add(offset))
+                .collect(),
+            EffectTiming::Persistent { .. } => vec![first_frame],
+        }
+    }
+
+    /// Duration in frames for status effects (`0` for non-persistent timings).
+    pub fn duration_frames(&self) -> u16 {
+        match self {
+            EffectTiming::Persistent {
+                duration_frames, ..
+            } => *duration_frames,
+            _ => 0,
+        }
+    }
 }
 
 /// Marks the kind of an applied skill or status effect.
@@ -67,6 +127,17 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// Whether two status effects occupy the same stat/CC slot for overwrite checks within a
+    /// [`StackGroup`].
+    pub const fn same_stack_slot(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Effect::Buff { ty: a, .. }, Effect::Buff { ty: b, .. }) => a as u16 == b as u16,
+            (Effect::Debuff { ty: a, .. }, Effect::Debuff { ty: b, .. }) => a as u16 == b as u16,
+            (Effect::CC { ty: a }, Effect::CC { ty: b }) => a as u16 == b as u16,
+            _ => false,
+        }
+    }
+
     /// The stat this effect changes with its signed `(amount, scale)`, if it changes one at all.
     pub fn stat_change(&self) -> Option<(StatKind, f64, f64)> {
         match *self {

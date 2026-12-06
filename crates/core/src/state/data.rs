@@ -5,8 +5,9 @@ use error::Error;
 use crate::{
     actions::ActionContext,
     damage::{Damage, DamageDist},
-    effect::Effect,
+    effect::{Effect, EffectScope},
     extra::ExtraStateData,
+    skill::SkillType,
     uid::{SkillUid, Uid},
     utils::Position,
 };
@@ -47,6 +48,8 @@ pub struct RemainedEffects {
     pub end_frame: u16,
     pub effect: Effect,
     pub source: u8,
+    pub skill_type: SkillType,
+    pub scope: EffectScope,
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +134,38 @@ impl StateData {
 
     pub fn remained_effects_mut(&mut self) -> &mut Vec<RemainedEffects> {
         &mut self.common.remained_effects
+    }
+
+    /// Applies a timed status effect following the overwrite rule:
+    /// two effects overwrite when they have the same skill slot (`skill_type`), application scope
+    /// (`scope`), and stat/CC effect kind — or when re-applied from the same `source` skill on
+    /// the same effect kind.
+    pub fn apply_effect(&mut self, incoming: RemainedEffects) {
+        self.common.remained_effects.retain(|existing| {
+            if !existing.effect.same_stack_slot(&incoming.effect) {
+                return true;
+            }
+
+            if existing.source == incoming.source {
+                return false;
+            }
+
+            if incoming.scope == EffectScope::Unique || existing.scope == EffectScope::Unique {
+                return true;
+            }
+
+            !(existing.skill_type == incoming.skill_type && existing.scope == incoming.scope)
+        });
+
+        self.common.remained_effects.push(incoming);
+    }
+
+    pub const fn hp(&self) -> u64 {
+        self.common.hp
+    }
+
+    pub const fn hp_mut(&mut self) -> &mut u64 {
+        &mut self.common.hp
     }
 
     pub const fn damage_taken(&self) -> &DamageDist {
