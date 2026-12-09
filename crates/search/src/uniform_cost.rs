@@ -2,10 +2,7 @@ use core::uid::SkillUid;
 use error::Error;
 use simulator::Simulator;
 
-use crate::{
-    algorithm::Algorithm,
-    best_first::{Solution, best_first},
-};
+use crate::{algorithm::Algorithm, best_first::best_first, objective::Solution};
 
 /// Exhaustive search in order of elapsed frames, with no heuristic.
 ///
