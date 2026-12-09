@@ -697,11 +697,18 @@ fn resolve_effect_targets(
             .map(|s| s.uid())
             .filter(|&uid| include_self || uid != caster_uid)
             .collect(),
-        SkillEffectTarget::Land { region, .. } => std::iter::once(state.boss())
-            .chain(state.students())
-            .filter(|unit| is_inside(unit.coordinate(), region, caster_coord))
-            .map(|unit| unit.uid())
-            .collect(),
+        SkillEffectTarget::Land { kind, region } => {
+            // Other와 Move는 의미를 일반화할 수 없어 상대 진영 대상으로 둔다.
+            let to_allies = matches!(kind, Effect::Buff { .. } | Effect::Heal { .. });
+            let on_boss_side = (caster_uid == ctx.boss.uid()) == to_allies;
+
+            std::iter::once(state.boss())
+                .filter(|_| on_boss_side)
+                .chain(state.students().iter().filter(|_| !on_boss_side))
+                .filter(|unit| is_inside(unit.coordinate(), region, caster_coord))
+                .map(|unit| unit.uid())
+                .collect()
+        }
     }
 }
 

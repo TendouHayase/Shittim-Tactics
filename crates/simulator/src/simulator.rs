@@ -8,6 +8,7 @@ use core::{
     character::Character,
     constants::{COST_UNIT, MAX_COST, STUDENT_SKILL_COUNT},
     damage::{DamageDist, DamageMode},
+    effect::Effect,
     skill::{
         ApplyContext, Region, Skill, SkillEffectTarget, SkillTrigger, SkillType, TargetSpec,
         current_stats,
@@ -415,8 +416,8 @@ fn resolve_targets(state: &State, skill: &dyn Skill) -> Vec<Uid> {
 
             SkillEffectTarget::Boss { .. } => targets.push(state.boss().uid()),
 
-            SkillEffectTarget::Land { region, .. } => {
-                targets.extend(units_inside(state, region, caster_coord));
+            SkillEffectTarget::Land { kind, region } => {
+                targets.extend(units_inside(state, caster_id, kind, region, caster_coord));
             }
         }
     }
@@ -445,9 +446,20 @@ fn nearest_students(state: &State, caster_id: Uid, caster_coord: Position, count
         .collect()
 }
 
-fn units_inside(state: &State, region: Region, caster_coord: Position) -> Vec<Uid> {
+fn units_inside(
+    state: &State,
+    caster_id: Uid,
+    kind: Effect,
+    region: Region,
+    caster_coord: Position,
+) -> Vec<Uid> {
+    // core의 apply_effects Land 분기와 같은 진영 판정이다.
+    let to_allies = matches!(kind, Effect::Buff { .. } | Effect::Heal { .. });
+    let on_boss_side = (caster_id == state.boss().uid()) == to_allies;
+
     std::iter::once(state.boss())
-        .chain(state.students())
+        .filter(|_| on_boss_side)
+        .chain(state.students().iter().filter(|_| !on_boss_side))
         .filter(|unit| is_inside(unit.coordinate(), region, caster_coord))
         .map(|unit| unit.uid())
         .collect()
