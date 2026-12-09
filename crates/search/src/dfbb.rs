@@ -3,12 +3,9 @@
 //! Explores the same transitions as [`best_first`](crate::best_first) but keeps only the current
 //! path in memory, so it can stop at any time and still hand back the best timeline found.
 
-use std::{
-    collections::HashSet,
-    time::{Duration, Instant},
-};
+use std::{collections::HashSet, ops::ControlFlow};
 
-use core::{actions::ActionContext, state::State, uid::SkillUid};
+use core::{actions::Action, state::State, uid::SkillUid};
 use error::Error;
 use simulator::{Simulator, Timeline};
 
@@ -18,45 +15,50 @@ use crate::{
     transition::wait,
 };
 
-/// Limits that let the search return before it has proven its incumbent optimal.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Budget {
-    pub max_nodes: Option<u64>,
-    pub max_time: Option<Duration>,
+pub struct Counts {
+    /// Transitions tried, including those that failed, reached the goal, or were pruned.
+    pub generated: u64,
+    /// States whose children were listed, which is what the effective branching factor is
+    /// measured against.
+    pub expanded: u64,
 }
+
+/// What the search has done so far, handed to the observer before every transition.
+#[derive(Debug)]
+pub struct Progress<'s> {
+    pub counts: Counts,
+    pub incumbent: Option<&'s Solution>,
+}
+
+/// Returning `Break` stops the search, which then reports what it has found as incomplete.
+pub type Observer<'o> = &'o mut dyn FnMut(&Progress<'_>) -> ControlFlow<()>;
 
 #[derive(Debug)]
 pub struct Outcome {
     pub solution: Option<Solution>,
     /// `true` when every branch was explored or pruned, which makes `solution` optimal.
     pub complete: bool,
-    pub expanded: u64,
+    pub counts: Counts,
 }
 
 pub struct Dfbb<'a> {
     sim: &'a Simulator,
-    budget: Budget,
-}
-
-enum Child {
-    Act(ActionContext),
-    Wait,
 }
 
 struct Level {
     state: State,
-    children: Vec<Child>,
+    children: Vec<Action>,
     /// Whether entering this level pushed a skill use onto the timeline.
     recorded: bool,
 }
 
 impl<'a> Dfbb<'a> {
-    pub fn new(sim: &'a Simulator, budget: Budget) -> Self {
-        Dfbb { sim, budget }
+    pub fn new(sim: &'a Simulator) -> Self {
+        Dfbb { sim }
     }
 
-    pub fn solve(&self, threshold: f64) -> Result<Outcome, Error> {
-        let started = Instant::now();
+    pub fn solve(&self, threshold: f64, observer: Observer<'_>) -> Result<Outcome, Error> {
         let initial = self.sim.initial_state();
 
         if is_goal(self.sim, &initial, threshold) {
@@ -66,16 +68,17 @@ impl<'a> Dfbb<'a> {
                     kill_frame: initial.frames(),
                 }),
                 complete: true,
-                expanded: 0,
+                counts: Counts::default(),
             });
         }
 
         let mut best: Option<Solution> = None;
         let mut visited: HashSet<State> = HashSet::new();
         let mut timeline: Timeline = Vec::new();
-        let mut expanded = 0;
+        let mut counts = Counts::default();
 
         visited.insert(initial.clone());
+        counts.expanded += 1;
         let mut stack = vec![Level {
             children: children(self.sim, &initial),
             state: initial,
@@ -90,21 +93,25 @@ impl<'a> Dfbb<'a> {
                 continue;
             };
 
-            if self.exhausted(expanded, started) {
+            let progress = Progress {
+                counts,
+                incumbent: best.as_ref(),
+            };
+            if observer(&progress).is_break() {
                 return Ok(Outcome {
                     solution: best,
                     complete: false,
-                    expanded,
+                    counts,
                 });
             }
-            expanded += 1;
+            counts.generated += 1;
 
             let (next, used) = match child {
-                Child::Act(action) => match self.sim.apply(level.state.clone(), &action) {
+                Action::Act(action) => match self.sim.apply(level.state.clone(), &action) {
                     Ok(state) => (state, Some(action.skill)),
                     Err(_) => continue,
                 },
-                Child::Wait => match wait(self.sim, &level.state, threshold)? {
+                Action::Wait => match wait(self.sim, &level.state, threshold)? {
                     Some(state) => (state, None),
                     None => continue,
                 },
@@ -136,6 +143,7 @@ impl<'a> Dfbb<'a> {
             }
 
             timeline.extend(used.map(|skill| (skill, next.frames())));
+            counts.expanded += 1;
             stack.push(Level {
                 children: children(self.sim, &next),
                 state: next,
@@ -146,34 +154,26 @@ impl<'a> Dfbb<'a> {
         Ok(Outcome {
             solution: best,
             complete: true,
-            expanded,
+            counts,
         })
-    }
-
-    fn exhausted(&self, expanded: u64, started: Instant) -> bool {
-        self.budget.max_nodes.is_some_and(|max| expanded >= max)
-            || self
-                .budget
-                .max_time
-                .is_some_and(|max| started.elapsed() >= max)
     }
 }
 
 /// Children in reverse order of trial, since they are taken with `pop`.
-fn children(sim: &Simulator, state: &State) -> Vec<Child> {
+fn children(sim: &Simulator, state: &State) -> Vec<Action> {
     // 스킬 사용을 대기보다 먼저 시도해 첫 하강이 빨리 incumbent를 만들게 한다.
-    let mut children = vec![Child::Wait];
-    children.extend(sim.legal_actions(state).into_iter().rev().map(Child::Act));
+    let mut children = vec![Action::Wait];
+    children.extend(sim.legal_actions(state).into_iter().rev().map(Action::Act));
     children
 }
 
 impl Algorithm for Dfbb<'_> {
     fn search(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
-        self.solve(threshold)?
+        self.solve(threshold, &mut |_| ControlFlow::Continue(()))?
             .solution
             .map(|solution| solution.timeline)
             .ok_or(Error::SearchFail(
-                "no timeline reaches the threshold within the time limit or budget",
+                "no timeline reaches the threshold within the time limit",
             ))
     }
 }
