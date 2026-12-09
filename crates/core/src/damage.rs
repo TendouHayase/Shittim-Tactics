@@ -114,7 +114,7 @@ impl Damage {
 
         max_dmg = apply_def(max_dmg, tgt.def, src.defense_piercing);
 
-        // apply_def가 먼저 나눈 뒤 곱해 절사가 생기므로, 배율의 만분율 환산은 그 뒤에 한다.
+        // 방어 적용 전 곱해진 만분율 배율을 여기서 환산해 중간 정밀도를 보존한다.
         max_dmg /= 10000;
 
         max_dmg = max_dmg * src.dmg_dealt as u64 / 10000;

@@ -1,9 +1,7 @@
 //! # core
 //!
-//! The pieces every other crate builds on.
-//!
-//! `damage` is the notable one: damage is keyed by which student skills are active, so looking
-//! it up is O(1).
+//! Domain types and rules shared by the rest of the workspace: stats, gear tables, skills,
+//! effects, battle state, and damage models.
 
 pub mod actions;
 pub mod base;
