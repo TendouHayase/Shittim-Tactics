@@ -34,7 +34,7 @@ impl<'a, A: Agent<Value = u64>> Astar<'a, A> {
     }
 }
 
-impl<'a, A: Agent<Value = u64>> Algorithm<'a> for Astar<'a, A> {
+impl<A: Agent<Value = u64>> Algorithm for Astar<'_, A> {
     fn search(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
         Ok(self.solve(threshold)?.timeline)
     }

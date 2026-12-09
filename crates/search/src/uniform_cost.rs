@@ -30,7 +30,7 @@ impl<'a> UniformCost<'a> {
     }
 }
 
-impl<'a> Algorithm<'a> for UniformCost<'a> {
+impl Algorithm for UniformCost<'_> {
     fn search(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
         Ok(self.solve(threshold)?.timeline)
     }

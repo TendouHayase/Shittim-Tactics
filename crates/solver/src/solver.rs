@@ -5,15 +5,14 @@ use search::algorithm::Algorithm;
 
 /// Runs a search and hands back the skill order it found.
 ///
-/// The algorithm is boxed because which one to run is decided at runtime. That is only possible
-/// because `Algorithm` mentions no state type — the algorithm holds its own simulator and builds
-/// the initial state itself.
+/// The algorithm is boxed (`Box<dyn Algorithm + 'a>`) so which one to run can be decided at
+/// runtime while allowing implementations to borrow a `Simulator` for `'a`.
 pub struct Solver<'a> {
-    algorithm: Box<dyn Algorithm<'a> + 'a>,
+    algorithm: Box<dyn Algorithm + 'a>,
 }
 
 impl<'a> Solver<'a> {
-    pub fn new(algorithm: Box<dyn Algorithm<'a> + 'a>) -> Self {
+    pub fn new(algorithm: Box<dyn Algorithm + 'a>) -> Self {
         Solver { algorithm }
     }
 
