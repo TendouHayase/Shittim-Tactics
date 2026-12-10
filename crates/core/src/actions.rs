@@ -6,8 +6,3 @@ pub struct ActionContext {
     pub targets: Vec<Uid>,
     pub skill: SkillUid,
 }
-
-pub enum Action {
-    Act(ActionContext),
-    Wait,
-}
