@@ -1,5 +1,6 @@
 pub mod scenario;
 pub mod simulator;
+pub mod tactic;
 
 use core::uid::SkillUid;
 

@@ -10,7 +10,7 @@ use crate::{
     student::{
         file::StudentFile,
         spec::StudentSpec,
-        stats::{StudentStats, build_stats},
+        stats::{StudentStats, UniqueWeapon, UniqueWeapon4StarOption, build_stats},
     },
     table::gear::GearTable,
     uid::Uid,
@@ -29,6 +29,9 @@ pub struct Student {
     pub skills: Vec<Arc<dyn Skill>>,
 
     pub extra: Option<ExtraInit>,
+
+    /// Whether the unique weapon is at 4 stars with the option that raises the cost cap.
+    pub raises_max_cost: bool,
 }
 
 impl Student {
@@ -40,8 +43,11 @@ impl Student {
         extra: Option<ExtraInit>,
     ) -> Result<Self, Error> {
         let base_stats = build_stats(file, &spec, gears)?;
+        let raises_max_cost = spec.weapon_star >= UniqueWeapon::MAX_STAR
+            && file.unique_weapon.star4_option == UniqueWeapon4StarOption::MaxCostUp;
 
         Ok(Student {
+            raises_max_cost,
             stats: StudentStats {
                 student_stats: spec,
                 base_stats,

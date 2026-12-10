@@ -6,7 +6,11 @@ pub const TPS: u16 = 30;
 /// worth exactly that sum in units, whatever it is, so regeneration never rounds. Signed because a
 /// cost loan lets the cost go below zero.
 pub const COST_UNIT: i32 = 10_000 * TPS as i32;
-pub const MAX_COST: i32 = 10 * COST_UNIT;
+/// The cost cap before unique weapon options raise it.
+pub const BASE_MAX_COST: i32 = 10 * COST_UNIT;
+/// How much each student with the [`MaxCostUp`](crate::student::stats::UniqueWeapon4StarOption)
+/// option raises the cost cap.
+pub const MAX_COST_UP: i32 = COST_UNIT / 2;
 pub const TOTAL_ASSAULT_HAND_SIZE: usize = 3;
 pub const FINAL_RESTRICTION_RELEASE_HAND_SIZE: usize = 5;
 pub const MAX_STUDENT_COUNT: usize = 10;

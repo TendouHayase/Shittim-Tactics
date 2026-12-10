@@ -6,7 +6,7 @@ use core::{
     actions::ActionContext,
     boss::Boss,
     character::Character,
-    constants::{COST_UNIT, MAX_COST, STUDENT_SKILL_COUNT},
+    constants::{BASE_MAX_COST, COST_UNIT, MAX_COST_UP, STUDENT_SKILL_COUNT},
     damage::DamageMode,
     effect::{BuffKind, Effect},
     skill::{
@@ -31,11 +31,20 @@ pub struct Simulator {
     initial_skill_queue: VecDeque<SkillUid>,
 
     min_input_interval: u16,
+
+    max_cost: i32,
 }
 
 impl Simulator {
     pub fn new(params: Scenario) -> Self {
+        let raising = params
+            .students
+            .iter()
+            .filter(|student| student.raises_max_cost)
+            .count() as i32;
+
         Self {
+            max_cost: BASE_MAX_COST + MAX_COST_UP * raising,
             students: params.students,
             boss: params.boss,
             skills: params.skills,
@@ -255,7 +264,7 @@ impl Simulator {
             let elapsed = segment_end - now;
 
             let cost_per_second = self.current_cost_per_second(&next);
-            next.cost = regenerated_cost(next.cost, elapsed, cost_per_second);
+            next.cost = regenerated_cost(next.cost, elapsed, cost_per_second, self.max_cost);
 
             let (boss, students) = next.split_mut();
             for data in std::iter::once(boss).chain(students.iter_mut()) {
@@ -296,6 +305,11 @@ impl Simulator {
             .map(|cast| cast.frame - now);
 
         ready.chain(finished).min().unwrap_or(u16::MAX)
+    }
+
+    /// The cost cap of this party, in fixed-point units.
+    pub fn max_cost(&self) -> i32 {
+        self.max_cost
     }
 
     pub fn is_time_over(&self, ticks: u16) -> bool {
@@ -369,7 +383,7 @@ impl Simulator {
                     return Some(ticks(reach));
                 }
                 (Some(to), _) => {
-                    cost = regenerated_cost(cost, to - from, rate);
+                    cost = regenerated_cost(cost, to - from, rate, self.max_cost);
                     from = to;
                 }
                 (None, reach) => return reach.map(ticks),
@@ -491,10 +505,10 @@ fn play_from_hand(
     }
 }
 
-fn regenerated_cost(cost: i32, delta_ticks: u16, cost_per_second: u32) -> i32 {
+fn regenerated_cost(cost: i32, delta_ticks: u16, cost_per_second: u32, max_cost: i32) -> i32 {
     // COST_UNIT을 틱당 회복량의 분모에 맞췄으므로 틱당 cost_per_second 단위가 정확히 쌓인다.
     let gained = delta_ticks as i64 * cost_per_second as i64;
-    (cost as i64 + gained).min(MAX_COST as i64) as i32
+    (cost as i64 + gained).min(max_cost as i64) as i32
 }
 
 fn tick_down(data: &mut StateData, delta_ticks: u16, end_tick: u16) {
@@ -650,6 +664,7 @@ mod tests {
             },
             skills,
             extra: None,
+            raises_max_cost: false,
         }
     }
 

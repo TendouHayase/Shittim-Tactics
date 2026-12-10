@@ -7,3 +7,5 @@ edition.workspace = true
 [dependencies]
 core = {path="../core"}
 error = {path = "../error"}
+parsing-json = {path = "../parsing-json"}
+serde = {version="1.0", features=["derive"]}
