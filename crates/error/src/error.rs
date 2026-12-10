@@ -29,8 +29,22 @@ pub enum Error {
     WrongType(String),
     SearchFail(&'static str),
     ExpiredRefError(&'static str),
+    /// The game rules refuse the action. Searches expect this and drop the branch, unlike the
+    /// other variants, which point to a bug or bad data.
+    Rejected(Rejection),
     NotFound,
     Empty,
+}
+
+/// Why the game rules refuse an Ex skill use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rejection {
+    /// The cost left after the skill would fall below the caster's floor.
+    NotEnoughCost,
+    OnCooldown,
+    NotInHand,
+    /// The minimum interval since the previous input has not passed yet.
+    TooSoon,
 }
 
 impl StdError for Error {
