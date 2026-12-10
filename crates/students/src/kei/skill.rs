@@ -285,7 +285,7 @@ impl Skill for BasicSkill {
 /// 적에게 가한 대미지의 10%를 저장 (케이 기본 공격력의 5000%까지)
 /// (저장량은 덮어씌워집니다)
 ///
-/// The start is applied by [`ExSkill`]; landing this skill is the amplifier ending.
+/// The start is applied by [`ExSkill`]; this skill finishing its cast is the amplifier ending.
 #[derive(Debug)]
 pub struct SubSkill {
     header: SkillHeader,

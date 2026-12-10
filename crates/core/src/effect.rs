@@ -39,11 +39,11 @@ pub enum EffectScope {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EffectTiming {
-    /// Applied once when the cast lands (offset 0).
+    /// Applied once when the cast finishes (offset 0).
     Instant,
-    /// Applied once at `offset_frames` ticks after the cast lands.
+    /// Applied once at `offset_frames` ticks after the cast finishes.
     Delayed { offset_frames: u16 },
-    /// Applied once per tick offset in `offsets` after the cast lands.
+    /// Applied once per tick offset in `offsets` after the cast finishes.
     MultiHit { offsets: Vec<u16> },
     /// Repeated every `interval_frames` over `[0, duration_frames)`, or held continuously for
     /// `duration_frames` when `interval_frames == 0`.

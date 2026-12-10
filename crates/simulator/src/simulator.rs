@@ -81,7 +81,7 @@ impl Simulator {
                         targets: resolve_targets(&state, skill.as_ref()),
                         skill: skill.uid(),
                     };
-                    if let Ok(next) = self.land_cast(state.clone(), &action) {
+                    if let Ok(next) = self.finish_cast(state.clone(), &action) {
                         state = next;
                     }
                 }
@@ -162,13 +162,13 @@ impl Simulator {
 
         // 시전 시간이 0이면 다음 advance를 기다리지 않는다.
         let now = state.frames();
-        state = self.land_casts(state, now)?;
+        state = self.finish_due_casts(state, now)?;
         state = state.settle_hits();
 
         Ok(state)
     }
 
-    fn land_casts(&self, mut state: State, until: u16) -> Result<State, Error> {
+    fn finish_due_casts(&self, mut state: State, until: u16) -> Result<State, Error> {
         let now = state.frames();
 
         // 시전 완료가 새 시전을 예약할 수 있어 하나씩 꺼낸다.
@@ -176,14 +176,14 @@ impl Simulator {
             // 효과의 시각이 시전 완료 기준으로 잡히고, 그 전 타격을 볼 수 있도록 시각을 맞춘다.
             state.frames = cast.frame;
             state = state.settle_hits();
-            state = self.land_cast(state, &cast.action)?;
+            state = self.finish_cast(state, &cast.action)?;
         }
 
         state.frames = now;
         Ok(state)
     }
 
-    fn land_cast(&self, state: State, action: &ActionContext) -> Result<State, Error> {
+    fn finish_cast(&self, state: State, action: &ActionContext) -> Result<State, Error> {
         let skill = self.lookup_skill(action.skill).ok_or(Error::NotFound)?;
         let caster = self
             .character_by_uid(action.caster)
@@ -238,7 +238,7 @@ impl Simulator {
     pub fn advance(&self, state: &State, delta_ticks: u16) -> Result<State, Error> {
         // next_event_frames가 u16::MAX를 돌려줄 수 있어 그냥 더하면 넘침.
         let end_tick = state.frames.saturating_add(delta_ticks);
-        let mut next = self.land_casts(state.clone(), state.frames)?;
+        let mut next = self.finish_due_casts(state.clone(), state.frames)?;
 
         // 회복률은 시전 완료로 효과가 걸리거나 효과가 만료될 때만 바뀌므로, 그 경계마다 끊어
         // 구간별 회복률로 적분한다.
@@ -260,7 +260,7 @@ impl Simulator {
             }
 
             next.frames = segment_end;
-            next = self.land_casts(next, segment_end)?;
+            next = self.finish_due_casts(next, segment_end)?;
         }
 
         next = next.settle_hits();
@@ -282,7 +282,7 @@ impl Simulator {
             .filter(|&ticks| ticks > 0);
 
         // 주기 스킬과 보스 패턴까지 세면 결정 시점이 그 주기마다 생기므로 학생 EX만 센다.
-        let landing = state
+        let finished = state
             .pending_casts
             .iter()
             .filter(|cast| cast.frame > now)
@@ -292,7 +292,7 @@ impl Simulator {
             })
             .map(|cast| cast.frame - now);
 
-        ready.chain(landing).min().unwrap_or(u16::MAX)
+        ready.chain(finished).min().unwrap_or(u16::MAX)
     }
 
     pub fn is_time_over(&self, ticks: u16) -> bool {
@@ -335,7 +335,7 @@ impl Simulator {
     /// Ticks until the cost allows `skill`, following the recovery rate and the caster's floor
     /// through the expiries already known.
     ///
-    /// Effects applied later cannot be foreseen. A student's Ex landing is a decision point, so
+    /// Effects applied later cannot be foreseen. A student's Ex finishing its cast is a decision point, so
     /// the wait stops there and asks again.
     fn ticks_until_affordable(&self, state: &State, skill: &dyn Skill) -> Option<u16> {
         let now = state.frames();
