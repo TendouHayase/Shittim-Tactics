@@ -9,6 +9,10 @@ impl Uid {
     pub fn new(uid: u64) -> Self {
         Uid(uid)
     }
+
+    pub const fn value(self) -> u64 {
+        self.0
+    }
 }
 
 impl Display for Uid {

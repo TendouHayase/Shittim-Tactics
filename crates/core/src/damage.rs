@@ -11,6 +11,19 @@ use crate::{
 
 pub mod utils;
 
+/// How [`State::settle_hits`](crate::state::State::settle_hits) turns a hit into the damage the
+/// boss takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DamageMode {
+    /// Every hit deals its expected value.
+    #[default]
+    Expected,
+    /// Every hit rolls its crit and range from `seed` and the hit's
+    /// [`HitKey`](crate::state::HitKey), so a hit rolls the same in every run sharing the seed,
+    /// whatever the rest of the tactic does.
+    Sampled { seed: u64 },
+}
+
 /// An inclusive damage range, rolled uniformly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Uniform {
@@ -86,6 +99,26 @@ impl Damage {
         let crit_sum = self.crit.min as u128 + self.crit.max as u128;
 
         ((normal_sum * (crit_den - crit_num) + crit_sum * crit_num) / (2 * crit_den)) as u64
+    }
+
+    /// One roll of this hit, from two uniformly random words: `crit_draw` decides the crit and
+    /// `range_draw` picks the value in the chosen range.
+    pub fn sample(&self, crit_draw: u64, range_draw: u64) -> u64 {
+        if self.crit_den == 0 {
+            return 0;
+        }
+
+        // 곱셈-시프트로 [0, n) 정수를 뽑는다. 나눗셈이 없고 편향은 n / 2^64 이하다.
+        let below = |draw: u64, n: u128| (draw as u128 * n) >> 64;
+
+        let crit_num = self.crit_num.min(self.crit_den) as u128;
+        let roll = if below(crit_draw, self.crit_den as u128) < crit_num {
+            self.crit
+        } else {
+            self.normal
+        };
+
+        roll.min + below(range_draw, (roll.max - roll.min) as u128 + 1) as u64
     }
 
     /// `src` and `tgt` are expected to already include their buffs and debuffs.

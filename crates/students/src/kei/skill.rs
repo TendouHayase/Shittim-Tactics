@@ -10,7 +10,7 @@ use core::{
         ApplyContext, Skill, SkillEffect, SkillEffectTarget, SkillHeader, SkillMeta, SkillParams,
         SkillTags, SkillTrigger, SkillType, TriggerEvent, apply_effects,
     },
-    state::{PendingCast, PendingHit, RemainedEffects, State},
+    state::{PendingCast, RemainedEffects, State},
     uid::Uid,
     utils::is_inside,
 };
@@ -270,11 +270,7 @@ impl Skill for BasicSkill {
             .acc_damage;
         let damage = stored * self.params.acc_coef_percent as u64 / params::PERCENT_DEN as u64;
 
-        state.schedule_hit(PendingHit {
-            frame: state.frames(),
-            damage: Damage::point(damage),
-            source: self.uid(),
-        });
+        state.schedule_hit(state.frames(), Damage::point(damage), self.uid());
 
         state
     }

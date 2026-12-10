@@ -7,6 +7,7 @@ use core::{
     boss::Boss,
     character::Character,
     constants::{COST_UNIT, MAX_COST, STUDENT_SKILL_COUNT},
+    damage::DamageMode,
     effect::{BuffKind, Effect},
     skill::{
         ApplyContext, Region, Skill, SkillEffectTarget, SkillTrigger, SkillType, TargetSpec,
@@ -44,7 +45,7 @@ impl Simulator {
         }
     }
 
-    pub fn initial_state(&self) -> State {
+    pub fn initial_state(&self, damage_mode: DamageMode) -> State {
         let students: Vec<StateData> = self
             .students
             .iter()
@@ -65,7 +66,14 @@ impl Simulator {
             self.boss.extra.map(|init| init()),
         );
 
-        let mut state = State::new(&students, boss, 0, 0, self.initial_skill_queue.clone());
+        let mut state = State::new(
+            &students,
+            boss,
+            0,
+            0,
+            self.initial_skill_queue.clone(),
+            damage_mode,
+        );
 
         // 전투 시작 시 패시브 스킬을 적용하고 주기 스킬의 첫 발동을 예약한다.
         for skill in &self.skills {
@@ -178,7 +186,7 @@ impl Simulator {
         Ok(state)
     }
 
-    fn finish_cast(&self, state: State, action: &ActionContext) -> Result<State, Error> {
+    fn finish_cast(&self, mut state: State, action: &ActionContext) -> Result<State, Error> {
         let skill = self.lookup_skill(action.skill).ok_or(Error::NotFound)?;
         let caster = self
             .character_by_uid(action.caster)
@@ -205,6 +213,7 @@ impl Simulator {
             terrain: self.boss.stats.terrain,
         };
 
+        state.begin_cast(action.skill);
         let mut state = skill.apply(state, &ctx);
 
         // 주기 스킬이면 다음 발동 시각을 예약한다.
@@ -810,7 +819,7 @@ mod tests {
             min_input_interval: 0,
         });
 
-        let mut state = sim.initial_state();
+        let mut state = sim.initial_state(DamageMode::Expected);
 
         // Passive Sub boosts 6 * 700 = 4200 cost_recovery by +20% -> 6 * 840 = 5040.
         assert_eq!(sim.current_cost_per_second(&state), 5_040);

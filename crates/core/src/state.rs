@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use crate::{
     constants::{FINAL_RESTRICTION_RELEASE_HAND_SIZE, TOTAL_ASSAULT_HAND_SIZE},
+    damage::{Damage, DamageMode},
     uid::{SkillUid, Uid},
 };
 
@@ -23,6 +24,9 @@ pub struct State {
     pub pending_casts: Vec<PendingCast>,
     /// The first frame the player can use another Ex skill.
     pub next_input_frame: u16,
+    pub damage_mode: DamageMode,
+    /// One entry per skill that has cast, in first-cast order. Names the hits for sampling.
+    pub cast_tallies: Vec<CastTally>,
 }
 
 impl State {
@@ -32,31 +36,27 @@ impl State {
         frames: u16,
         cost: i32,
         skill_queue: VecDeque<SkillUid>,
+        damage_mode: DamageMode,
     ) -> Self {
-        match students.len() {
-            6 => Self {
-                students: StudentState::TotalAssault(std::array::from_fn(|i| students[i].clone())),
-                boss,
-                frames,
-                cost,
-                skill_queue,
-                pending_hits: Vec::new(),
-                pending_casts: Vec::new(),
-                next_input_frame: frames,
-            },
-            10 => Self {
-                students: StudentState::FinalRestrictionRelease(std::array::from_fn(|i| {
-                    students[i].clone()
-                })),
-                boss,
-                frames,
-                cost,
-                skill_queue,
-                pending_hits: Vec::new(),
-                pending_casts: Vec::new(),
-                next_input_frame: frames,
-            },
+        let students = match students.len() {
+            6 => StudentState::TotalAssault(std::array::from_fn(|i| students[i].clone())),
+            10 => {
+                StudentState::FinalRestrictionRelease(std::array::from_fn(|i| students[i].clone()))
+            }
             _ => panic!("unsupported students party size: {}", students.len()),
+        };
+
+        Self {
+            students,
+            boss,
+            frames,
+            cost,
+            skill_queue,
+            pending_hits: Vec::new(),
+            pending_casts: Vec::new(),
+            next_input_frame: frames,
+            damage_mode,
+            cast_tallies: Vec::new(),
         }
     }
 
@@ -130,11 +130,47 @@ impl State {
         true
     }
 
-    pub fn schedule_hit(&mut self, hit: PendingHit) {
+    /// Counts a cast of `source` finishing, so the hits it schedules get fresh [`HitKey`]s.
+    pub fn begin_cast(&mut self, source: SkillUid) {
+        let tally = self.tally_mut(source);
+        tally.casts = tally.casts.wrapping_add(1);
+        tally.hits = 0;
+    }
+
+    pub fn schedule_hit(&mut self, frame: u16, damage: Damage, source: SkillUid) {
+        let tally = self.tally_mut(source);
+        tally.hits = tally.hits.wrapping_add(1);
+        let key = HitKey {
+            source,
+            cast: tally.casts,
+            hit: tally.hits,
+        };
+
         let slot = self
             .pending_hits
-            .partition_point(|queued| queued.frame <= hit.frame);
-        self.pending_hits.insert(slot, hit);
+            .partition_point(|queued| queued.frame <= frame);
+        self.pending_hits
+            .insert(slot, PendingHit { frame, damage, key });
+    }
+
+    fn tally_mut(&mut self, source: SkillUid) -> &mut CastTally {
+        let slot = match self
+            .cast_tallies
+            .iter()
+            .position(|tally| tally.source == source)
+        {
+            Some(slot) => slot,
+            None => {
+                self.cast_tallies.push(CastTally {
+                    source,
+                    casts: 0,
+                    hits: 0,
+                });
+                self.cast_tallies.len() - 1
+            }
+        };
+
+        &mut self.cast_tallies[slot]
     }
 
     pub fn schedule_cast(&mut self, cast: PendingCast) {
@@ -162,7 +198,7 @@ impl State {
     /// Drops the hits of `source` due from `frame` on, for skills whose reuse replaces them.
     pub fn cancel_hits_from(&mut self, source: SkillUid, frame: u16) {
         self.pending_hits
-            .retain(|hit| hit.source != source || hit.frame < frame);
+            .retain(|hit| hit.key.source != source || hit.frame < frame);
     }
 
     /// Adds every hit due by the current frame to the damage the boss has taken.
@@ -171,11 +207,17 @@ impl State {
         let due = self.pending_hits.partition_point(|hit| hit.frame <= now);
 
         for hit in self.pending_hits.drain(..due) {
-            let damage = hit.damage.expected_value();
+            let damage = match self.damage_mode {
+                DamageMode::Expected => hit.damage.expected_value(),
+                DamageMode::Sampled { seed } => {
+                    let (crit_draw, range_draw) = hit.key.draws(seed);
+                    hit.damage.sample(crit_draw, range_draw)
+                }
+            };
             let taken = self.boss.damage_taken_mut();
             *taken = taken.saturating_add(damage);
 
-            if let Some(student) = self.students.search_uid_mut(hit.source.owner()) {
+            if let Some(student) = self.students.search_uid_mut(hit.key.source.owner()) {
                 *student.damage_dealt_mut() += damage;
             }
         }

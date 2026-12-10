@@ -2,7 +2,7 @@ use crate::base::BaseStats;
 use crate::character::Character;
 use crate::damage::Damage;
 use crate::effect::{Effect, EffectScope, EffectTiming};
-use crate::state::{PendingHit, RemainedEffects, State};
+use crate::state::{RemainedEffects, State};
 use crate::terrains::Terrain;
 use crate::uid::{SkillUid, Uid};
 use crate::utils::{Position, euclidean_distance, is_inside};
@@ -559,11 +559,7 @@ pub fn apply_effects(skill: &dyn SkillMeta, state: &mut State, ctx: &ApplyContex
                 );
 
                 for frame in skill_effect.timing.hit_frames(now) {
-                    state.schedule_hit(PendingHit {
-                        frame,
-                        damage,
-                        source: skill.uid(),
-                    });
+                    state.schedule_hit(frame, damage, skill.uid());
                 }
             }
 

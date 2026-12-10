@@ -17,7 +17,47 @@ use crate::{
 pub struct PendingHit {
     pub frame: u16,
     pub damage: Damage,
+    pub key: HitKey,
+}
+
+/// Names a hit the same way in every run: the `hit`-th hit of the `cast`-th cast of `source`.
+///
+/// Counting casts per skill rather than in time order keeps the name stable when a tactic moves
+/// or adds other skills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HitKey {
     pub source: SkillUid,
+    pub cast: u16,
+    pub hit: u16,
+}
+
+impl HitKey {
+    /// Two independent uniformly random words for this hit under `seed`.
+    pub fn draws(self, seed: u64) -> (u64, u64) {
+        let mut h = splitmix64(seed);
+        h = splitmix64(h ^ self.source.owner().value());
+        h = splitmix64(h ^ self.source.skill_index() as u64);
+        h = splitmix64(h ^ ((self.cast as u64) << 16 | self.hit as u64));
+
+        // 한 단어를 쪼개 쓰면 비트 상관이 생길 수 있어 스트림 번호를 섞어 따로 뽑는다.
+        (splitmix64(h ^ 1), splitmix64(h ^ 2))
+    }
+}
+
+/// The SplitMix64 finalizer: a bijective mix whose output passes as uniform for any input.
+const fn splitmix64(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// How many times `source` has finished casting, and how many hits its latest cast scheduled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CastTally {
+    pub source: SkillUid,
+    pub casts: u16,
+    pub hits: u16,
 }
 
 /// A skill that has been used but whose cast time has not passed yet.
