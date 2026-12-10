@@ -121,41 +121,6 @@ impl Simulator {
         state
     }
 
-    pub fn legal_actions(&self, state: &State) -> Vec<ActionContext> {
-        let mut actions = Vec::new();
-
-        for skill in self
-            .hand(state)
-            .filter(|skill| self.ticks_until_ready(state, *skill) == Some(0))
-        {
-            match skill.target_spec() {
-                TargetSpec::Auto => actions.push(ActionContext {
-                    caster: skill.owner_uid(),
-                    targets: resolve_targets(state, skill),
-                    skill: skill.uid(),
-                }),
-                TargetSpec::Boss => actions.push(ActionContext {
-                    caster: skill.owner_uid(),
-                    targets: vec![state.boss().uid()],
-                    skill: skill.uid(),
-                }),
-                TargetSpec::SelectStudent { include_self } => {
-                    for student in state.students() {
-                        if include_self || student.uid() != skill.owner_uid() {
-                            actions.push(ActionContext {
-                                caster: skill.owner_uid(),
-                                targets: vec![student.uid()],
-                                skill: skill.uid(),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-
-        actions
-    }
-
     pub fn apply(&self, mut state: State, action: &ActionContext) -> Result<State, Error> {
         let skill = self.lookup_skill(action.skill).ok_or(Error::NotFound)?;
         let caster = self
@@ -248,7 +213,7 @@ impl Simulator {
     }
 
     pub fn advance(&self, state: &State, delta_ticks: u16) -> Result<State, Error> {
-        // next_event_frames가 u16::MAX를 돌려줄 수 있어 그냥 더하면 넘침.
+        // 끝까지 기다리는 호출이 큰 delta를 넘길 수 있어 그냥 더하면 넘친다.
         let end_tick = state.frames.saturating_add(delta_ticks);
         let mut next = self.finish_due_casts(state.clone(), state.frames)?;
 
@@ -279,37 +244,33 @@ impl Simulator {
         Ok(next)
     }
 
-    /// Ticks until the next decision point, or `u16::MAX` if there is none: a skill in the hand
-    /// becomes usable, or a student's Ex skill finishes casting.
-    ///
-    /// A finished cast counts because its effects can make a skill usable on that very frame,
-    /// as a cost overload does, which the readiness of the current state cannot foresee.
-    pub fn next_event_frames(&self, state: &State) -> u16 {
-        let now = state.frames();
-
-        let ready = self
-            .hand(state)
-            .filter_map(|skill| self.ticks_until_ready(state, skill))
-            // 이미 사용 가능한 스킬까지 세면 대기 행동의 시간이 흐르지 않는다.
-            .filter(|&ticks| ticks > 0);
-
-        // 주기 스킬과 보스 패턴까지 세면 결정 시점이 그 주기마다 생기므로 학생 EX만 센다.
-        let finished = state
-            .pending_casts
-            .iter()
-            .filter(|cast| cast.frame > now)
-            .filter(|cast| {
-                self.lookup_skill(cast.action.skill)
-                    .is_some_and(|skill| self.is_player_input(skill))
-            })
-            .map(|cast| cast.frame - now);
-
-        ready.chain(finished).min().unwrap_or(u16::MAX)
-    }
-
     /// The cost cap of this party, in fixed-point units.
     pub fn max_cost(&self) -> i32 {
         self.max_cost
+    }
+
+    pub fn limit_ticks(&self) -> u16 {
+        self.limit_ticks
+    }
+
+    /// The action of casting `skill` now, on `target` if the player picked one.
+    pub fn action_for(
+        &self,
+        state: &State,
+        skill: &dyn Skill,
+        target: Option<Uid>,
+    ) -> ActionContext {
+        let targets = match (target, skill.target_spec()) {
+            (Some(target), _) => vec![target],
+            (None, TargetSpec::Boss) => vec![state.boss().uid()],
+            (None, _) => resolve_targets(state, skill),
+        };
+
+        ActionContext {
+            caster: skill.owner_uid(),
+            targets,
+            skill: skill.uid(),
+        }
     }
 
     pub fn is_time_over(&self, ticks: u16) -> bool {
@@ -334,29 +295,20 @@ impl Simulator {
         skill.skill_type() == SkillType::Ex && skill.owner_uid() != self.boss.uid()
     }
 
-    fn hand<'a>(&'a self, state: &'a State) -> impl Iterator<Item = &'a dyn Skill> + 'a {
-        state.hand().filter_map(|uid| self.lookup_skill(uid))
-    }
-
-    /// `None` means the skill never becomes usable because the cost it lacks does not regenerate.
-    fn ticks_until_ready(&self, state: &State, skill: &dyn Skill) -> Option<u16> {
-        let owner = self.character_by_uid(skill.owner_uid())?;
-        let data = state.search_uid(skill.owner_uid())?;
-        let cooldown = *data.cooldowns().get(cooldown_slot(owner, skill)?)?;
-        let input_wait = state.next_input_frame.saturating_sub(state.frames());
-        let affordable = self.ticks_until_affordable(state, skill)?;
-
-        Some(cooldown.max(input_wait).max(affordable))
-    }
-
-    /// Ticks until the cost allows `skill`, following the recovery rate and the caster's floor
-    /// through the expiries already known.
+    /// Ticks until the cost reaches `units`, through the recovery changes already known. `None`
+    /// if it never does on what is known now.
     ///
-    /// Effects applied later cannot be foreseen. A student's Ex finishing its cast is a decision point, so
-    /// the wait stops there and asks again.
-    fn ticks_until_affordable(&self, state: &State, skill: &dyn Skill) -> Option<u16> {
+    /// Effects applied later cannot be foreseen, so callers ask again after each cast finishes.
+    pub fn ticks_until_cost_reaches(&self, state: &State, units: i32) -> Option<u16> {
         let now = state.frames();
-        let need = cost_units(skill.cost());
+
+        if state.cost() >= units {
+            return Some(0);
+        }
+        // 상한에 막혀 회복으로는 닿지 않는다.
+        if units > self.max_cost {
+            return None;
+        }
 
         let mut boundaries: Vec<u16> = cost_boundaries(state).collect();
         boundaries.sort_unstable();
@@ -367,8 +319,7 @@ impl Simulator {
 
         for to in boundaries.into_iter().map(Some).chain([None]) {
             let rate = self.cost_per_second_at(state, from);
-            let floor = cost_floor(state, skill.owner_uid(), from);
-            let deficit = need.saturating_add(floor).saturating_sub(cost);
+            let deficit = units.saturating_sub(cost);
 
             if deficit <= 0 {
                 return Some(from - now);
@@ -378,7 +329,6 @@ impl Simulator {
             let ticks = |reach: u32| (u32::from(from - now) + reach).min(u16::MAX.into()) as u16;
 
             match (to, reach) {
-                // 경계 프레임에는 이미 만료된 하한이 적용되므로 그 전에 닿아야 이 구간의 하한을 쓴다.
                 (Some(to), Some(reach)) if u32::from(from) + reach < u32::from(to) => {
                     return Some(ticks(reach));
                 }
@@ -845,28 +795,12 @@ mod tests {
         state = sim.advance(&state, 300).unwrap();
         assert_eq!(state.boss().damage_taken(), 60_000);
 
-        // SelectStudent { include_self: false } produces 5 branches for buffer_ex (all except self)
-        // plus 1 branch for dealer_ex (TargetSpec::Boss) = 6 actions total.
-        let legal = sim.legal_actions(&state);
-        let buffer_actions: Vec<&ActionContext> = legal
-            .iter()
-            .filter(|a| a.skill == buffer_ex.uid())
-            .collect();
-        assert_eq!(buffer_actions.len(), 5);
-
         // Buff the dealer, then cast dealer's 2-hit EX.
-        let buff_dealer = buffer_actions
-            .into_iter()
-            .find(|a| a.targets == vec![dealer_uid])
-            .unwrap()
-            .clone();
+        let buff_dealer = sim.action_for(&state, buffer_ex.as_ref(), Some(dealer_uid));
         state = sim.apply(state, &buff_dealer).unwrap();
 
-        let cast_dealer_ex = sim
-            .legal_actions(&state)
-            .into_iter()
-            .find(|a| a.skill == dealer_ex.uid())
-            .unwrap();
+        let cast_dealer_ex = sim.action_for(&state, dealer_ex.as_ref(), None);
+        assert_eq!(cast_dealer_ex.targets, vec![state.boss().uid()]);
         state = sim.apply(state, &cast_dealer_ex).unwrap();
 
         // Hits land at +10 (frame 310) and +20 (frame 320). Each hit = 10_000 * 1.5 (EX buff) = 15_000.
