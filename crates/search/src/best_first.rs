@@ -54,9 +54,8 @@ pub(crate) fn best_first(
         };
 
         for action in actions(&node.state) {
-            if let Ok(state) = sim.apply(node.state.clone(), &action) {
-                push(state, Some(action));
-            }
+            let state = sim.apply(node.state.clone(), &action)?;
+            push(state, Some(action))
         }
 
         if let Some(state) = wait(sim, &node.state, threshold)? {

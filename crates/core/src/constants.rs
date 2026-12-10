@@ -1,10 +1,12 @@
 pub const TPS: u16 = 30;
 /// Fixed-point units in one cost.
 ///
-/// Recovery is given per second in ten-thousandths of a cost. Scaling by `TPS` as well makes one
-/// tick worth exactly the per-second recovery value, so regeneration never rounds.
-pub const COST_UNIT: u32 = 10_000 * TPS as u32;
-pub const MAX_COST: u32 = 10 * COST_UNIT;
+/// Each student's cost recovery stat is per second in ten-thousandths of a cost, and the party
+/// recovers their sum, which changes as buffs come and go. Scaling by `TPS` as well makes one tick
+/// worth exactly that sum in units, whatever it is, so regeneration never rounds. Signed because a
+/// cost loan lets the cost go below zero.
+pub const COST_UNIT: i32 = 10_000 * TPS as i32;
+pub const MAX_COST: i32 = 10 * COST_UNIT;
 pub const TOTAL_ASSAULT_HAND_SIZE: usize = 3;
 pub const FINAL_RESTRICTION_RELEASE_HAND_SIZE: usize = 5;
 pub const MAX_STUDENT_COUNT: usize = 10;

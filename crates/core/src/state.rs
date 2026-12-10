@@ -12,8 +12,9 @@ pub struct State {
     pub students: StudentState,
     pub boss: StateData,
     pub frames: u16,
-    /// Fixed point, see [`COST_UNIT`](crate::constants::COST_UNIT).
-    pub cost: u32,
+    /// Fixed point, see [`COST_UNIT`](crate::constants::COST_UNIT). Negative while a cost loan is
+    /// being repaid.
+    pub cost: i32,
     /// Ex skills in play order. Only the front [`State::hand`] entries are usable.
     pub skill_queue: VecDeque<SkillUid>,
     /// Sorted by frame, ties in scheduling order.
@@ -29,7 +30,7 @@ impl State {
         students: &[StateData],
         boss: StateData,
         frames: u16,
-        cost: u32,
+        cost: i32,
         skill_queue: VecDeque<SkillUid>,
     ) -> Self {
         match students.len() {
@@ -103,7 +104,7 @@ impl State {
         }
     }
 
-    pub const fn cost(&self) -> u32 {
+    pub const fn cost(&self) -> i32 {
         self.cost
     }
 
@@ -165,7 +166,7 @@ impl State {
     }
 
     /// Moves every hit due by the current frame onto the boss's damage distribution.
-    pub fn settle_hits(&mut self) {
+    pub fn settle_hits(mut self) -> Self {
         let now = self.frames;
         let due = self.pending_hits.partition_point(|hit| hit.frame <= now);
 
@@ -176,6 +177,8 @@ impl State {
                 *student.damage_dealt_mut() += hit.damage.expected_value();
             }
         }
+
+        self
     }
 
     /// The next frame a hit lands or a cast finishes. Hits are only known once their cast finishes,

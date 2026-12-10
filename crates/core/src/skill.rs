@@ -487,7 +487,14 @@ pub enum Region {
 
 /// Computes `character`'s effective stats at `state.frames()` with all unexpired buffs/debuffs.
 pub fn current_stats(state: &State, character: &dyn Character) -> BaseStats {
-    let now = state.frames();
+    stats_at(state, character, state.frames())
+}
+
+/// `character`'s stats at `frame` with the effects already applied that are still running then.
+///
+/// Looking ahead only drops effects that will have expired. Effects applied after `state` are
+/// not known here.
+pub fn stats_at(state: &State, character: &dyn Character, frame: u16) -> BaseStats {
     let effects = state
         .search_uid(character.uid())
         .map(|data| data.remained_effects())
@@ -497,7 +504,7 @@ pub fn current_stats(state: &State, character: &dyn Character) -> BaseStats {
     character.stats().with_effects(
         effects
             .iter()
-            .filter(|remained| remained.end_frame > now)
+            .filter(|remained| remained.end_frame > frame)
             .map(|remained| remained.effect),
     )
 }

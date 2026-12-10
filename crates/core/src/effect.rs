@@ -255,6 +255,9 @@ pub enum BuffKind {
     Barrier,
     DmgDealt,
     NormalAttackRange,
+    /// Cost Overload: lets the holder's Ex skills leave the cost as low as minus `amount`, in
+    /// whole costs.
+    CostOverload,
 }
 
 impl BuffKind {
@@ -285,7 +288,10 @@ impl BuffKind {
             BuffKind::CostRecovery => StatKind::CostRecovery,
             BuffKind::DmgDealt => StatKind::DmgDealt,
             BuffKind::NormalAttackRange => StatKind::NormalAttackRange,
-            BuffKind::ExSkillCost | BuffKind::HpRegen | BuffKind::Barrier => return None,
+            BuffKind::ExSkillCost
+            | BuffKind::HpRegen
+            | BuffKind::Barrier
+            | BuffKind::CostOverload => return None,
         })
     }
 }

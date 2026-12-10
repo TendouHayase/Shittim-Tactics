@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, sync::Arc};
 
-use error::Error;
+use error::{Error, Rejection};
 
 use core::{
     actions::ActionContext,
@@ -8,10 +8,10 @@ use core::{
     character::Character,
     constants::{COST_UNIT, MAX_COST, STUDENT_SKILL_COUNT},
     damage::{DamageDist, DamageMode},
-    effect::Effect,
+    effect::{BuffKind, Effect},
     skill::{
         ApplyContext, Region, Skill, SkillEffectTarget, SkillTrigger, SkillType, TargetSpec,
-        current_stats,
+        stats_at,
     },
     state::{PendingCast, State, StateData},
     student::Student,
@@ -105,7 +105,7 @@ impl Simulator {
             }
         }
 
-        state.settle_hits();
+        state = state.settle_hits();
         state
     }
 
@@ -150,8 +150,8 @@ impl Simulator {
             .character_by_uid(action.caster)
             .ok_or(Error::NotFound)?;
 
-        if skill.skill_type() == SkillType::Ex && caster.uid() != self.boss.uid() {
-            play_ex_skill(&mut state, skill, caster, self.min_input_interval)?;
+        if self.is_player_input(skill) {
+            play_from_hand(&mut state, skill, caster, self.min_input_interval)?;
         }
 
         // 효과와 데미지는 시전 시간이 지나야 들어간다.
@@ -163,7 +163,7 @@ impl Simulator {
         // 시전 시간이 0이면 다음 advance를 기다리지 않는다.
         let now = state.frames();
         state = self.land_casts(state, now)?;
-        state.settle_hits();
+        state = state.settle_hits();
 
         Ok(state)
     }
@@ -175,7 +175,7 @@ impl Simulator {
         while let Some(cast) = state.pop_cast_due(until) {
             // 효과의 시각이 시전 완료 기준으로 잡히고, 그 전 타격을 볼 수 있도록 시각을 맞춘다.
             state.frames = cast.frame;
-            state.settle_hits();
+            state = state.settle_hits();
             state = self.land_cast(state, &cast.action)?;
         }
 
@@ -238,31 +238,61 @@ impl Simulator {
     pub fn advance(&self, state: &State, delta_ticks: u16) -> Result<State, Error> {
         // next_event_frames가 u16::MAX를 돌려줄 수 있어 그냥 더하면 넘침.
         let end_tick = state.frames.saturating_add(delta_ticks);
-        let cost_per_second = self.current_cost_per_second(state);
+        let mut next = self.land_casts(state.clone(), state.frames)?;
 
-        // 구간 안에 시작하고 끝나는 효과도 만료되도록 tick_down보다 먼저 적용한다.
-        let mut next = self.land_casts(state.clone(), end_tick)?;
+        // 회복률은 시전 완료로 효과가 걸리거나 효과가 만료될 때만 바뀌므로, 그 경계마다 끊어
+        // 구간별 회복률로 적분한다.
+        while next.frames < end_tick {
+            let now = next.frames;
+            let cast = next.pending_casts.first().map(|cast| cast.frame);
+            let segment_end = cost_boundaries(&next)
+                .chain(cast)
+                .filter(|&frame| frame > now)
+                .fold(end_tick, u16::min);
+            let elapsed = segment_end - now;
 
-        let (boss, students) = next.split_mut();
-        for data in std::iter::once(boss).chain(students.iter_mut()) {
-            tick_down(data, delta_ticks, end_tick);
+            let cost_per_second = self.current_cost_per_second(&next);
+            next.cost = regenerated_cost(next.cost, elapsed, cost_per_second);
+
+            let (boss, students) = next.split_mut();
+            for data in std::iter::once(boss).chain(students.iter_mut()) {
+                tick_down(data, elapsed, segment_end);
+            }
+
+            next.frames = segment_end;
+            next = self.land_casts(next, segment_end)?;
         }
 
-        next.frames = end_tick;
-        next.cost = regenerated_cost(next.cost, delta_ticks, cost_per_second);
-        next.settle_hits();
-
+        next = next.settle_hits();
         Ok(next)
     }
 
-    /// Ticks until the next skill in the hand becomes usable, or `u16::MAX` if none ever will.
+    /// Ticks until the next decision point, or `u16::MAX` if there is none: a skill in the hand
+    /// becomes usable, or a student's Ex skill finishes casting.
+    ///
+    /// A finished cast counts because its effects can make a skill usable on that very frame,
+    /// as a cost overload does, which the readiness of the current state cannot foresee.
     pub fn next_event_frames(&self, state: &State) -> u16 {
-        self.hand(state)
+        let now = state.frames();
+
+        let ready = self
+            .hand(state)
             .filter_map(|skill| self.ticks_until_ready(state, skill))
             // 이미 사용 가능한 스킬까지 세면 대기 행동의 시간이 흐르지 않는다.
-            .filter(|&ticks| ticks > 0)
-            .min()
-            .unwrap_or(u16::MAX)
+            .filter(|&ticks| ticks > 0);
+
+        // 주기 스킬과 보스 패턴까지 세면 결정 시점이 그 주기마다 생기므로 학생 EX만 센다.
+        let landing = state
+            .pending_casts
+            .iter()
+            .filter(|cast| cast.frame > now)
+            .filter(|cast| {
+                self.lookup_skill(cast.action.skill)
+                    .is_some_and(|skill| self.is_player_input(skill))
+            })
+            .map(|cast| cast.frame - now);
+
+        ready.chain(landing).min().unwrap_or(u16::MAX)
     }
 
     pub fn is_time_over(&self, ticks: u16) -> bool {
@@ -271,25 +301,79 @@ impl Simulator {
 
     /// Current party cost recovery rate per second (10,000 = 1.0 cost/s), including active buffs.
     pub fn current_cost_per_second(&self, state: &State) -> u32 {
+        self.cost_per_second_at(state, state.frames())
+    }
+
+    /// The party's recovery rate at `frame`, from the effects already applied that still run then.
+    fn cost_per_second_at(&self, state: &State, frame: u16) -> u32 {
         self.students
             .iter()
-            .map(|student| current_stats(state, student).cost_recovery as u32)
+            .map(|student| stats_at(state, student, frame).cost_recovery as u32)
             .sum()
+    }
+
+    /// Whether casting `skill` is a player input: a student's Ex skill, played from the hand.
+    fn is_player_input(&self, skill: &dyn Skill) -> bool {
+        skill.skill_type() == SkillType::Ex && skill.owner_uid() != self.boss.uid()
     }
 
     fn hand<'a>(&'a self, state: &'a State) -> impl Iterator<Item = &'a dyn Skill> + 'a {
         state.hand().filter_map(|uid| self.lookup_skill(uid))
     }
 
+    /// `None` means the skill never becomes usable because the cost it lacks does not regenerate.
     fn ticks_until_ready(&self, state: &State, skill: &dyn Skill) -> Option<u16> {
         let owner = self.character_by_uid(skill.owner_uid())?;
         let data = state.search_uid(skill.owner_uid())?;
         let cooldown = *data.cooldowns().get(cooldown_slot(owner, skill)?)?;
         let input_wait = state.next_input_frame.saturating_sub(state.frames());
-        let cost_per_second = self.current_cost_per_second(state);
+        let affordable = self.ticks_until_affordable(state, skill)?;
 
-        ticks_until_ready(cooldown, skill.cost(), state.cost(), cost_per_second)
-            .map(|ticks| ticks.max(input_wait))
+        Some(cooldown.max(input_wait).max(affordable))
+    }
+
+    /// Ticks until the cost allows `skill`, following the recovery rate and the caster's floor
+    /// through the expiries already known.
+    ///
+    /// Effects applied later cannot be foreseen. A student's Ex landing is a decision point, so
+    /// the wait stops there and asks again.
+    fn ticks_until_affordable(&self, state: &State, skill: &dyn Skill) -> Option<u16> {
+        let now = state.frames();
+        let need = cost_units(skill.cost());
+
+        let mut boundaries: Vec<u16> = cost_boundaries(state).collect();
+        boundaries.sort_unstable();
+        boundaries.dedup();
+
+        let mut cost = state.cost();
+        let mut from = now;
+
+        for to in boundaries.into_iter().map(Some).chain([None]) {
+            let rate = self.cost_per_second_at(state, from);
+            let floor = cost_floor(state, skill.owner_uid(), from);
+            let deficit = need.saturating_add(floor).saturating_sub(cost);
+
+            if deficit <= 0 {
+                return Some(from - now);
+            }
+
+            let reach = (rate > 0).then(|| (deficit as u32).div_ceil(rate));
+            let ticks = |reach: u32| (u32::from(from - now) + reach).min(u16::MAX.into()) as u16;
+
+            match (to, reach) {
+                // 경계 프레임에는 이미 만료된 하한이 적용되므로 그 전에 닿아야 이 구간의 하한을 쓴다.
+                (Some(to), Some(reach)) if u32::from(from) + reach < u32::from(to) => {
+                    return Some(ticks(reach));
+                }
+                (Some(to), _) => {
+                    cost = regenerated_cost(cost, to - from, rate);
+                    from = to;
+                }
+                (None, reach) => return reach.map(ticks),
+            }
+        }
+
+        None
     }
 
     pub fn lookup_skill(&self, uid: SkillUid) -> Option<&dyn Skill> {
@@ -310,8 +394,58 @@ impl Simulator {
     }
 }
 
-const fn cost_units(cost: u8) -> u32 {
-    cost as u32 * COST_UNIT
+const fn cost_units(cost: u8) -> i32 {
+    cost as i32 * COST_UNIT
+}
+
+/// The lowest cost an Ex skill of `student` may leave behind at `frame`, in fixed point.
+///
+/// Every rule that lets the cost go below zero is resolved here, so the use check, the wait
+/// until a skill is ready, and search bounds all agree. Overloads from different skills can
+/// coexist under the overwrite rule, so the deepest one counts.
+pub fn cost_floor(state: &State, student: Uid, frame: u16) -> i32 {
+    let overload = state
+        .search_uid(student)
+        .into_iter()
+        .flat_map(|data| data.remained_effects())
+        .filter(|remained| remained.end_frame > frame)
+        .filter_map(|remained| match remained.effect {
+            Effect::Buff {
+                ty: BuffKind::CostOverload,
+                amount,
+                ..
+            } => Some(amount),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+
+    i32::try_from(overload)
+        .unwrap_or(i32::MAX)
+        .saturating_mul(COST_UNIT)
+        .saturating_neg()
+}
+
+/// Frames after now at which an applied effect that changes the recovery rate or a cost floor
+/// expires, unsorted.
+fn cost_boundaries(state: &State) -> impl Iterator<Item = u16> + '_ {
+    let now = state.frames();
+
+    state
+        .students()
+        .iter()
+        .flat_map(|data| data.remained_effects())
+        .filter(|remained| {
+            matches!(
+                remained.effect,
+                Effect::Buff {
+                    ty: BuffKind::CostRecovery | BuffKind::CostOverload,
+                    ..
+                }
+            )
+        })
+        .map(|remained| remained.end_frame)
+        .filter(move |&frame| frame > now)
 }
 
 fn cooldown_slot(owner: &dyn Character, skill: &dyn Skill) -> Option<usize> {
@@ -321,14 +455,14 @@ fn cooldown_slot(owner: &dyn Character, skill: &dyn Skill) -> Option<usize> {
         .position(|owned| owned.uid() == skill.uid())
 }
 
-fn play_ex_skill(
+fn play_from_hand(
     state: &mut State,
     skill: &dyn Skill,
     caster: &dyn Character,
     min_input_interval: u16,
 ) -> Result<(), Error> {
     if state.frames() < state.next_input_frame {
-        return Err(Error::InvalidArgument("too soon after the previous input"));
+        return Err(Error::Rejected(Rejection::TooSoon));
     }
     state.next_input_frame = state.frames().saturating_add(min_input_interval);
 
@@ -337,46 +471,27 @@ fn play_ex_skill(
     let cooldown = data.cooldowns_mut().get_mut(slot).ok_or(Error::NotFound)?;
 
     if *cooldown != 0 {
-        return Err(Error::InvalidArgument("skill is on cooldown"));
+        return Err(Error::Rejected(Rejection::OnCooldown));
     }
     *cooldown = skill.cooldown();
 
-    state.cost = state
-        .cost
-        .checked_sub(cost_units(skill.cost()))
-        .ok_or(Error::InvalidArgument("not enough cost"))?;
+    let remaining = state.cost - cost_units(skill.cost());
+    if remaining < cost_floor(state, caster.uid(), state.frames()) {
+        return Err(Error::Rejected(Rejection::NotEnoughCost));
+    }
+    state.cost = remaining;
 
     if state.cycle_skill(skill.uid()) {
         Ok(())
     } else {
-        Err(Error::InvalidArgument("skill is not in the hand"))
+        Err(Error::Rejected(Rejection::NotInHand))
     }
 }
 
-/// `None` means the skill never becomes usable because the cost it lacks does not regenerate.
-fn ticks_until_ready(
-    cooldown: u16,
-    skill_cost: u8,
-    cost: u32,
-    cost_per_second: u32,
-) -> Option<u16> {
-    let deficit = cost_units(skill_cost).saturating_sub(cost);
-
-    if deficit == 0 {
-        return Some(cooldown);
-    }
-    if cost_per_second == 0 {
-        return None;
-    }
-
-    let wait = deficit.div_ceil(cost_per_second);
-    Some(cooldown.max(wait.min(u16::MAX as u32) as u16))
-}
-
-fn regenerated_cost(cost: u32, delta_ticks: u16, cost_per_second: u32) -> u32 {
+fn regenerated_cost(cost: i32, delta_ticks: u16, cost_per_second: u32) -> i32 {
     // COST_UNIT을 틱당 회복량의 분모에 맞췄으므로 틱당 cost_per_second 단위가 정확히 쌓인다.
-    let gained = delta_ticks as u64 * cost_per_second as u64;
-    (cost as u64 + gained).min(MAX_COST as u64) as u32
+    let gained = delta_ticks as i64 * cost_per_second as i64;
+    (cost as i64 + gained).min(MAX_COST as i64) as i32
 }
 
 fn tick_down(data: &mut StateData, delta_ticks: u16, end_tick: u16) {
@@ -567,22 +682,20 @@ mod tests {
                 "ExDmgBuff",
                 0,
                 SkillType::Ex,
-                vec![
-                    SkillEffect::new(
-                        (buffer_uid, 0),
-                        EffectTiming::Persistent {
-                            interval_frames: 0,
-                            duration_frames: 300,
+                vec![SkillEffect::new(
+                    (buffer_uid, 0),
+                    EffectTiming::Persistent {
+                        interval_frames: 0,
+                        duration_frames: 300,
+                    },
+                    SkillEffectTarget::Selected {
+                        kind: Effect::Buff {
+                            ty: BuffKind::ExSkillDmgDealt,
+                            scale: 5_000,
+                            amount: 0,
                         },
-                        SkillEffectTarget::Selected {
-                            kind: Effect::Buff {
-                                ty: BuffKind::ExSkillDmgDealt,
-                                scale: 5_000,
-                                amount: 0,
-                            },
-                        },
-                    ),
-                ],
+                    },
+                )],
                 2,
                 300,
                 0,
@@ -601,23 +714,21 @@ mod tests {
                 "CostRecoverySub",
                 1,
                 SkillType::Sub,
-                vec![
-                    SkillEffect::new(
-                        (buffer_uid, 2),
-                        EffectTiming::Persistent {
-                            interval_frames: 0,
-                            duration_frames: u16::MAX,
+                vec![SkillEffect::new(
+                    (buffer_uid, 2),
+                    EffectTiming::Persistent {
+                        interval_frames: 0,
+                        duration_frames: u16::MAX,
+                    },
+                    SkillEffectTarget::AllStudents {
+                        kind: Effect::Buff {
+                            ty: BuffKind::CostRecovery,
+                            scale: 2_000,
+                            amount: 0,
                         },
-                        SkillEffectTarget::AllStudents {
-                            kind: Effect::Buff {
-                                ty: BuffKind::CostRecovery,
-                                scale: 2_000,
-                                amount: 0,
-                            },
-                            include_self: true,
-                        },
-                    ),
-                ],
+                        include_self: true,
+                    },
+                )],
                 0,
                 u16::MAX,
                 0,

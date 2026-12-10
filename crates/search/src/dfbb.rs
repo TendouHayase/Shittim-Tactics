@@ -107,10 +107,10 @@ impl<'a> Dfbb<'a> {
             counts.generated += 1;
 
             let (next, used) = match child {
-                Action::Act(action) => match self.sim.apply(level.state.clone(), &action) {
-                    Ok(state) => (state, Some(action.skill)),
-                    Err(_) => continue,
-                },
+                Action::Act(action) => (
+                    self.sim.apply(level.state.clone(), &action)?,
+                    Some(action.skill),
+                ),
                 Action::Wait => match wait(self.sim, &level.state, threshold)? {
                     Some(state) => (state, None),
                     None => continue,
