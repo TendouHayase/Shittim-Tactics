@@ -16,7 +16,7 @@ impl<'a> Solver<'a> {
         Solver { algorithm }
     }
 
-    pub fn solve(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
-        self.algorithm.search(threshold)
+    pub fn solve(&self) -> Result<Vec<(SkillUid, u16)>, Error> {
+        self.algorithm.search()
     }
 }

@@ -1,8 +1,0 @@
-[package]
-name = "stochastic"
-license.workspace = true
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-ordered-float = "5.5.0"

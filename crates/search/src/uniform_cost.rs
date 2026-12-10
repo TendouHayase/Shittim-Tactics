@@ -17,18 +17,13 @@ impl<'a> UniformCost<'a> {
         UniformCost { sim }
     }
 
-    pub fn solve(&self, threshold: f64) -> Result<Solution, Error> {
-        best_first(
-            self.sim,
-            threshold,
-            |_| 0,
-            |state| self.sim.legal_actions(state),
-        )
+    pub fn solve(&self) -> Result<Solution, Error> {
+        best_first(self.sim, |_| 0, |state| self.sim.legal_actions(state))
     }
 }
 
 impl Algorithm for UniformCost<'_> {
-    fn search(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
-        Ok(self.solve(threshold)?.timeline)
+    fn search(&self) -> Result<Vec<(SkillUid, u16)>, Error> {
+        Ok(self.solve()?.timeline)
     }
 }

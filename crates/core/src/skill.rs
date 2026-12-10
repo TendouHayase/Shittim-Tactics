@@ -1,6 +1,6 @@
 use crate::base::BaseStats;
 use crate::character::Character;
-use crate::damage::{Damage, DamageMode};
+use crate::damage::Damage;
 use crate::effect::{Effect, EffectScope, EffectTiming};
 use crate::state::{PendingHit, RemainedEffects, State};
 use crate::terrains::Terrain;
@@ -259,7 +259,6 @@ pub struct ApplyContext<'a> {
     pub targets: &'a [&'a dyn Character],
     pub boss: &'a dyn Character,
     pub students: &'a [&'a dyn Character],
-    pub damage_mode: DamageMode,
     pub terrain: Terrain,
 }
 
@@ -558,7 +557,6 @@ pub fn apply_effects(skill: &dyn SkillMeta, state: &mut State, ctx: &ApplyContex
                     coef_num as u64,
                     coef_den as u64,
                 );
-                let damage = ctx.damage_mode.resolve(damage);
 
                 for frame in skill_effect.timing.hit_frames(now) {
                     state.schedule_hit(PendingHit {

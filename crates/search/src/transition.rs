@@ -5,7 +5,7 @@ use simulator::Simulator;
 use crate::objective::is_goal;
 
 /// Action X: waits for the next event, or stops early on the hit that kills the boss.
-pub(crate) fn wait(sim: &Simulator, state: &State, threshold: f64) -> Result<Option<State>, Error> {
+pub(crate) fn wait(sim: &Simulator, state: &State) -> Result<Option<State>, Error> {
     let mut event_frame = next_event_frame(sim, state);
 
     // 처치는 이벤트가 아니라 타격 시각에 일어나므로 예약된 시각마다 판정한다. 이벤트가 더 없어도
@@ -17,7 +17,7 @@ pub(crate) fn wait(sim: &Simulator, state: &State, threshold: f64) -> Result<Opt
     {
         current = sim.advance(&current, scheduled - current.frames())?;
 
-        if is_goal(sim, &current, threshold) {
+        if is_goal(sim, &current) {
             return Ok(Some(current));
         }
 

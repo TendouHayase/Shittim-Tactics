@@ -14,10 +14,9 @@ impl<'a, A: Agent<Value = u64>> Astar<'a, A> {
         Astar { sim, agent }
     }
 
-    pub fn solve(&self, threshold: f64) -> Result<Solution, Error> {
+    pub fn solve(&self) -> Result<Solution, Error> {
         best_first(
             self.sim,
-            threshold,
             |state| self.agent.value(self.sim, state),
             // 합법성은 에이전트가 거치는 `Simulator::legal_actions`가 책임진다.
             |state| {
@@ -32,7 +31,7 @@ impl<'a, A: Agent<Value = u64>> Astar<'a, A> {
 }
 
 impl<A: Agent<Value = u64>> Algorithm for Astar<'_, A> {
-    fn search(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
-        Ok(self.solve(threshold)?.timeline)
+    fn search(&self) -> Result<Vec<(SkillUid, u16)>, Error> {
+        Ok(self.solve()?.timeline)
     }
 }

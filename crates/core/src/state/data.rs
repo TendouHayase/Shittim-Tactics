@@ -4,7 +4,7 @@ use error::Error;
 
 use crate::{
     actions::ActionContext,
-    damage::{Damage, DamageDist},
+    damage::Damage,
     effect::{Effect, EffectScope},
     extra::ExtraStateData,
     skill::SkillType,
@@ -35,9 +35,7 @@ pub struct CommonStateData {
     pub remained_effects: Vec<RemainedEffects>,
     pub hp: u64,
     pub shield: u64,
-    // 현재 체력을 분포로 두면 0 클램프 때문에 합성곱이 깨지므로 누적 데미지를 저장한다.
-    pub damage_taken: DamageDist,
-    // 분포가 아니라 기댓값의 합이다. 데미지 구간을 읽는 스킬용이며 결정론 모드에서는 정확하다.
+    pub damage_taken: u64,
     pub damage_dealt: u64,
 
     pub coordinate: Position,
@@ -70,7 +68,7 @@ impl StateData {
                 uid,
                 hp,
                 shield: 0,
-                damage_taken: DamageDist::default(),
+                damage_taken: 0,
                 damage_dealt: 0,
                 coordinate: Default::default(),
                 cooldowns: vec![0; skill_count],
@@ -95,7 +93,7 @@ impl StateData {
                 coordinate,
                 hp,
                 shield,
-                damage_taken: DamageDist::default(),
+                damage_taken: 0,
                 damage_dealt: 0,
                 cooldowns: cooldowns.to_vec(),
                 remained_effects: remained_effects.clone(),
@@ -168,11 +166,11 @@ impl StateData {
         &mut self.common.hp
     }
 
-    pub const fn damage_taken(&self) -> &DamageDist {
-        &self.common.damage_taken
+    pub const fn damage_taken(&self) -> u64 {
+        self.common.damage_taken
     }
 
-    pub const fn damage_taken_mut(&mut self) -> &mut DamageDist {
+    pub const fn damage_taken_mut(&mut self) -> &mut u64 {
         &mut self.common.damage_taken
     }
 

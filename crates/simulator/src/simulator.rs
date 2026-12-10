@@ -7,7 +7,6 @@ use core::{
     boss::Boss,
     character::Character,
     constants::{COST_UNIT, MAX_COST, STUDENT_SKILL_COUNT},
-    damage::{DamageDist, DamageMode},
     effect::{BuffKind, Effect},
     skill::{
         ApplyContext, Region, Skill, SkillEffectTarget, SkillTrigger, SkillType, TargetSpec,
@@ -28,8 +27,6 @@ pub struct Simulator {
 
     limit_ticks: u16,
 
-    damage_mode: DamageMode,
-
     initial_skill_queue: VecDeque<SkillUid>,
 
     min_input_interval: u16,
@@ -42,7 +39,6 @@ impl Simulator {
             boss: params.boss,
             skills: params.skills,
             limit_ticks: params.limit_ticks,
-            damage_mode: params.damage_mode,
             initial_skill_queue: params.initial_skill_queue.into(),
             min_input_interval: params.min_input_interval,
         }
@@ -62,13 +58,12 @@ impl Simulator {
                 )
             })
             .collect();
-        let mut boss = StateData::new(
+        let boss = StateData::new(
             self.boss.uid(),
             self.boss.stats().hp,
             self.boss.skills.len(),
             self.boss.extra.map(|init| init()),
         );
-        *boss.damage_taken_mut() = DamageDist::for_mode(self.damage_mode);
 
         let mut state = State::new(&students, boss, 0, 0, self.initial_skill_queue.clone());
 
@@ -207,7 +202,6 @@ impl Simulator {
             targets: &targets,
             boss: &self.boss,
             students: &students,
-            damage_mode: self.damage_mode,
             terrain: self.boss.stats.terrain,
         };
 
@@ -812,7 +806,6 @@ mod tests {
             boss: dummy_boss(1_000_000),
             skills,
             limit_ticks: 600,
-            damage_mode: DamageMode::Deterministic,
             initial_skill_queue: vec![buffer_ex.uid(), dealer_ex.uid()],
             min_input_interval: 0,
         });
@@ -826,7 +819,7 @@ mod tests {
         // - Cost gained = 300 * 5040 = 1_512_000 (5.04 cost, enough for cost 2 + cost 3).
         // - PeriodicBasic fires at frames 50, 100, 150, 200, 250, 300 => 6 * 10_000 = 60_000.
         state = sim.advance(&state, 300).unwrap();
-        assert_eq!(state.boss().damage_taken().max(), 60_000);
+        assert_eq!(state.boss().damage_taken(), 60_000);
 
         // SelectStudent { include_self: false } produces 5 branches for buffer_ex (all except self)
         // plus 1 branch for dealer_ex (TargetSpec::Boss) = 6 actions total.
@@ -854,9 +847,9 @@ mod tests {
 
         // Hits land at +10 (frame 310) and +20 (frame 320). Each hit = 10_000 * 1.5 (EX buff) = 15_000.
         state = sim.advance(&state, 10).unwrap();
-        assert_eq!(state.boss().damage_taken().max(), 75_000);
+        assert_eq!(state.boss().damage_taken(), 75_000);
 
         state = sim.advance(&state, 10).unwrap();
-        assert_eq!(state.boss().damage_taken().max(), 90_000);
+        assert_eq!(state.boss().damage_taken(), 90_000);
     }
 }

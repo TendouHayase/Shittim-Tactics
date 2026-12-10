@@ -1,7 +1,5 @@
 use std::ops::{Div, Mul};
 
-use stochastic::{dist::Uniform, pmf::Pmf};
-
 use crate::{
     base::BaseStats,
     damage::utils::{
@@ -13,7 +11,14 @@ use crate::{
 
 pub mod utils;
 
-/// A damage distribution.
+/// An inclusive damage range, rolled uniformly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Uniform {
+    pub min: u64,
+    pub max: u64,
+}
+
+/// The damage of one hit: a uniform roll over the normal or the crit range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Damage {
     pub normal: Uniform,
@@ -81,10 +86,6 @@ impl Damage {
         let crit_sum = self.crit.min as u128 + self.crit.max as u128;
 
         ((normal_sum * (crit_den - crit_num) + crit_sum * crit_num) / (2 * crit_den)) as u64
-    }
-
-    pub fn crit_rate(&self) -> f64 {
-        self.crit_num as f64 / self.crit_den as f64
     }
 
     /// `src` and `tgt` are expected to already include their buffs and debuffs.
@@ -203,230 +204,6 @@ impl Div<u64> for Damage {
     }
 }
 
-/// How a hit's rolls are turned into what accumulates on its target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum DamageMode {
-    /// Collapse every hit to its expected value.
-    #[default]
-    Deterministic,
-    /// Keep the full range and crit split of every hit.
-    Distribution,
-}
-
-impl DamageMode {
-    pub fn resolve(self, damage: Damage) -> Damage {
-        match self {
-            DamageMode::Distribution => damage,
-            DamageMode::Deterministic => Damage::point(damage.expected_value()),
-        }
-    }
-}
-
-/// Common interface for accumulating hits and querying damage bounds / tail probabilities.
-///
-/// Future distribution backends (e.g. a conditioned grid) implement this trait and plug into
-/// [`DamageDist`] without affecting callers outside `core::damage`.
-pub trait DamageModel {
-    fn push(&mut self, dmg: Damage);
-
-    /// Exact integer lower bound, never approximated by any backend. A\*'s
-    /// admissibility rests on `min` and `max` staying hard.
-    fn min(&self) -> u64;
-
-    /// Exact integer upper bound.
-    fn max(&self) -> u64;
-
-    /// P(S >= t)
-    fn tail(&self, t: u64) -> f64;
-
-    /// P(S < t)
-    fn cdf(&self, t: u64) -> f64;
-
-    /// P(a <= S <= b)
-    fn range(&self, a: u64, b: u64) -> f64;
-}
-
-/// Deterministic damage accumulator that sums each hit's expected value with zero heap allocation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct ExpectedDamage {
-    total: u64,
-}
-
-impl ExpectedDamage {
-    pub const fn new(total: u64) -> Self {
-        Self { total }
-    }
-
-    pub const fn total(&self) -> u64 {
-        self.total
-    }
-}
-
-impl DamageModel for ExpectedDamage {
-    fn push(&mut self, dmg: Damage) {
-        self.total = self.total.saturating_add(dmg.expected_value());
-    }
-
-    fn min(&self) -> u64 {
-        self.total
-    }
-
-    fn max(&self) -> u64 {
-        self.total
-    }
-
-    fn tail(&self, t: u64) -> f64 {
-        if self.total >= t { 1.0 } else { 0.0 }
-    }
-
-    fn cdf(&self, t: u64) -> f64 {
-        if self.total < t { 1.0 } else { 0.0 }
-    }
-
-    fn range(&self, a: u64, b: u64) -> f64 {
-        if a <= b && a <= self.total && self.total <= b {
-            1.0
-        } else {
-            0.0
-        }
-    }
-}
-
-impl DamageModel for Pmf {
-    fn push(&mut self, dmg: Damage) {
-        Pmf::push(self, dmg.normal, dmg.crit, dmg.crit_rate());
-    }
-
-    fn min(&self) -> u64 {
-        Pmf::min(self)
-    }
-
-    fn max(&self) -> u64 {
-        Pmf::max(self)
-    }
-
-    fn tail(&self, t: u64) -> f64 {
-        Pmf::tail(self, t)
-    }
-
-    fn cdf(&self, t: u64) -> f64 {
-        Pmf::cdf(self, t)
-    }
-
-    fn range(&self, a: u64, b: u64) -> f64 {
-        Pmf::range(self, a, b)
-    }
-}
-
-/// Distribution (or deterministic expected total) of a sum of hits.
-///
-/// **This is the frozen boundary between the search and the probability code.**
-/// Defaults to [`DamageDist::Expected`] so expected-value builds avoid heap allocations;
-/// distribution-based runs select [`DamageDist::Pmf`] (and later a conditioned grid) via
-/// [`DamageDist::for_mode`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum DamageDist {
-    Expected(ExpectedDamage),
-    Pmf(Pmf),
-}
-
-impl Default for DamageDist {
-    fn default() -> Self {
-        Self::expected()
-    }
-}
-
-impl DamageDist {
-    pub const fn expected() -> Self {
-        Self::Expected(ExpectedDamage::new(0))
-    }
-
-    pub fn pmf() -> Self {
-        Self::Pmf(Pmf::default())
-    }
-
-    pub fn for_mode(mode: DamageMode) -> Self {
-        match mode {
-            DamageMode::Deterministic => Self::expected(),
-            DamageMode::Distribution => Self::pmf(),
-        }
-    }
-
-    pub fn push(&mut self, dmg: Damage) {
-        <Self as DamageModel>::push(self, dmg);
-    }
-
-    /// Exact integer bound, never approximated by any backend. A\*'s
-    /// admissibility rests on these two staying hard, so a backend swap may
-    /// not turn them into estimates.
-    pub fn min(&self) -> u64 {
-        <Self as DamageModel>::min(self)
-    }
-
-    pub fn max(&self) -> u64 {
-        <Self as DamageModel>::max(self)
-    }
-
-    /// P(S >= t)
-    pub fn tail(&self, t: u64) -> f64 {
-        <Self as DamageModel>::tail(self, t)
-    }
-
-    /// P(S < t)
-    pub fn cdf(&self, t: u64) -> f64 {
-        <Self as DamageModel>::cdf(self, t)
-    }
-
-    /// P(a <= S <= b)
-    pub fn range(&self, a: u64, b: u64) -> f64 {
-        <Self as DamageModel>::range(self, a, b)
-    }
-}
-
-impl DamageModel for DamageDist {
-    fn push(&mut self, dmg: Damage) {
-        match self {
-            DamageDist::Expected(acc) => acc.push(dmg),
-            DamageDist::Pmf(pmf) => DamageModel::push(pmf, dmg),
-        }
-    }
-
-    fn min(&self) -> u64 {
-        match self {
-            DamageDist::Expected(acc) => acc.min(),
-            DamageDist::Pmf(pmf) => pmf.min(),
-        }
-    }
-
-    fn max(&self) -> u64 {
-        match self {
-            DamageDist::Expected(acc) => acc.max(),
-            DamageDist::Pmf(pmf) => pmf.max(),
-        }
-    }
-
-    fn tail(&self, t: u64) -> f64 {
-        match self {
-            DamageDist::Expected(acc) => acc.tail(t),
-            DamageDist::Pmf(pmf) => pmf.tail(t),
-        }
-    }
-
-    fn cdf(&self, t: u64) -> f64 {
-        match self {
-            DamageDist::Expected(acc) => acc.cdf(t),
-            DamageDist::Pmf(pmf) => pmf.cdf(t),
-        }
-    }
-
-    fn range(&self, a: u64, b: u64) -> f64 {
-        match self {
-            DamageDist::Expected(acc) => acc.range(a, b),
-            DamageDist::Pmf(pmf) => pmf.range(a, b),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -496,43 +273,5 @@ mod tests {
         // 0.75 * 1.5 + 0.25 * 3.5 = 2.0
         assert_eq!(dmg.expected_value(), 2);
         assert_eq!(Damage::point(42).expected_value(), 42);
-    }
-
-    fn check_point_queries<D: DamageModel>(model: &mut D, value: u64) {
-        model.push(Damage::point(value));
-
-        assert_eq!(model.min(), value);
-        assert_eq!(model.max(), value);
-        assert_eq!(model.tail(value), 1.0);
-        assert_eq!(model.tail(value + 1), 0.0);
-        assert_eq!(model.cdf(value), 0.0);
-        assert_eq!(model.cdf(value + 1), 1.0);
-        assert_eq!(model.range(value, value), 1.0);
-        assert_eq!(model.range(0, value - 1), 0.0);
-        assert_eq!(model.range(value + 1, value), 0.0);
-    }
-
-    #[test]
-    fn expected_and_pmf_agree_on_point_hits() {
-        check_point_queries(&mut ExpectedDamage::default(), 500);
-        check_point_queries(&mut DamageDist::for_mode(DamageMode::Deterministic), 500);
-        check_point_queries(&mut DamageDist::for_mode(DamageMode::Distribution), 500);
-    }
-
-    #[test]
-    fn damage_dist_switches_behavior_by_mode() {
-        let hit = Damage::new(10, 0, 20, 10, 1, 2);
-
-        let mut expected = DamageDist::for_mode(DamageMode::Deterministic);
-        expected.push(hit);
-        assert_eq!(expected.min(), hit.expected_value());
-        assert_eq!(expected.max(), hit.expected_value());
-        assert_eq!(expected.tail(hit.expected_value()), 1.0);
-
-        let mut dist = DamageDist::for_mode(DamageMode::Distribution);
-        dist.push(hit);
-        assert_eq!(dist.min(), 0);
-        assert_eq!(dist.max(), 20);
-        assert!(dist.tail(15) > 0.0 && dist.tail(15) < 1.0);
     }
 }

@@ -159,7 +159,7 @@ fn damage_effect(percent: u16) -> Effect {
 }
 
 fn summon_minion_wave(boss: &mut StateData, params: Params) -> Result<(), Error> {
-    let wave_start = boss.damage_taken().max();
+    let wave_start = boss.damage_taken();
     let extra = boss.extra_mut();
     let pero = extra
         .ok_or(Error::Empty)?
@@ -183,10 +183,7 @@ fn damage_since_wave_start(boss: &StateData) -> Result<u64, Error> {
         .ok_or(Error::Empty)?
         .downcast_as::<PerorodzillaState>()?;
 
-    Ok(boss
-        .damage_taken()
-        .max()
-        .saturating_sub(pero.damage_record_start))
+    Ok(boss.damage_taken().saturating_sub(pero.damage_record_start))
 }
 
 /// Minions are targeted one at a time, so the wave's total damage divided by 50% of one
@@ -558,7 +555,7 @@ create_boss_skill!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::{damage::Damage, difficulty::Difficulty, uid::Uid};
+    use core::{difficulty::Difficulty, uid::Uid};
 
     #[test]
     fn absorb_tracks_damage_per_wave_and_returns_groggy_flag() {
@@ -573,7 +570,7 @@ mod tests {
 
         // Wave 1: 4 knockdowns (200_000 damage) -> not groggy yet.
         summon_minion_wave(&mut boss, params).unwrap();
-        boss.damage_taken_mut().push(Damage::point(200_000));
+        *boss.damage_taken_mut() += 200_000;
         let groggy_1 = absorb_minion_wave(&mut boss, params).unwrap();
         assert!(!groggy_1);
         assert_eq!(boss.extra_as::<PerorodzillaState>().groggy_numerator, 4);
@@ -586,7 +583,7 @@ mod tests {
 
         // Wave 3: 3 knockdowns (150_000 damage) -> 4 + 3 = 7 => groggy!
         summon_minion_wave(&mut boss, params).unwrap();
-        boss.damage_taken_mut().push(Damage::point(150_000));
+        *boss.damage_taken_mut() += 150_000;
         let groggy_3 = absorb_minion_wave(&mut boss, params).unwrap();
         assert!(groggy_3);
         assert_eq!(boss.extra_as::<PerorodzillaState>().groggy_numerator, 0);

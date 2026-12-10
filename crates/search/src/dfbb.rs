@@ -58,10 +58,10 @@ impl<'a> Dfbb<'a> {
         Dfbb { sim }
     }
 
-    pub fn solve(&self, threshold: f64, observer: Observer<'_>) -> Result<Outcome, Error> {
+    pub fn solve(&self, observer: Observer<'_>) -> Result<Outcome, Error> {
         let initial = self.sim.initial_state();
 
-        if is_goal(self.sim, &initial, threshold) {
+        if is_goal(self.sim, &initial) {
             return Ok(Outcome {
                 solution: Some(Solution {
                     timeline: Vec::new(),
@@ -111,13 +111,13 @@ impl<'a> Dfbb<'a> {
                     self.sim.apply(level.state.clone(), &action)?,
                     Some(action.skill),
                 ),
-                Action::Wait => match wait(self.sim, &level.state, threshold)? {
+                Action::Wait => match wait(self.sim, &level.state)? {
                     Some(state) => (state, None),
                     None => continue,
                 },
             };
 
-            if is_goal(self.sim, &next, threshold) {
+            if is_goal(self.sim, &next) {
                 if best
                     .as_ref()
                     .is_none_or(|best| next.frames() < best.kill_frame)
@@ -168,12 +168,12 @@ fn children(sim: &Simulator, state: &State) -> Vec<Action> {
 }
 
 impl Algorithm for Dfbb<'_> {
-    fn search(&self, threshold: f64) -> Result<Vec<(SkillUid, u16)>, Error> {
-        self.solve(threshold, &mut |_| ControlFlow::Continue(()))?
+    fn search(&self) -> Result<Vec<(SkillUid, u16)>, Error> {
+        self.solve(&mut |_| ControlFlow::Continue(()))?
             .solution
             .map(|solution| solution.timeline)
             .ok_or(Error::SearchFail(
-                "no timeline reaches the threshold within the time limit",
+                "no timeline kills the boss within the time limit",
             ))
     }
 }

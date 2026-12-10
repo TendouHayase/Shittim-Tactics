@@ -9,7 +9,7 @@ pub struct PerorodzillaState {
     /// Maximum hp of one big minion. `0` skips knockdown detection.
     pub big_minion_hp: u64,
 
-    /// `boss.damage_taken().max()` when the wave was summoned.
+    /// `boss.damage_taken()` when the wave was summoned.
     pub damage_record_start: u64,
 
     pub big_minions: u8,

@@ -20,7 +20,6 @@ use crate::{
 /// well, so it stays a choice regardless of the policy.
 pub(crate) fn best_first(
     sim: &Simulator,
-    threshold: f64,
     value: impl Fn(&State) -> u64,
     actions: impl Fn(&State) -> Vec<ActionContext>,
 ) -> Result<Solution, Error> {
@@ -33,7 +32,7 @@ pub(crate) fn best_first(
     open.push(Reverse(Arc::new(Node::new(initial, 0, h))));
 
     while let Some(Reverse(node)) = open.pop() {
-        if is_goal(sim, &node.state, threshold) {
+        if is_goal(sim, &node.state) {
             return solution(&node);
         }
 
@@ -58,13 +57,13 @@ pub(crate) fn best_first(
             push(state, Some(action))
         }
 
-        if let Some(state) = wait(sim, &node.state, threshold)? {
+        if let Some(state) = wait(sim, &node.state)? {
             push(state, None);
         }
     }
 
     Err(Error::SearchFail(
-        "no timeline reaches the threshold within the time limit",
+        "no timeline kills the boss within the time limit",
     ))
 }
 

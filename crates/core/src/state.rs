@@ -165,16 +165,18 @@ impl State {
             .retain(|hit| hit.source != source || hit.frame < frame);
     }
 
-    /// Moves every hit due by the current frame onto the boss's damage distribution.
+    /// Adds every hit due by the current frame to the damage the boss has taken.
     pub fn settle_hits(mut self) -> Self {
         let now = self.frames;
         let due = self.pending_hits.partition_point(|hit| hit.frame <= now);
 
         for hit in self.pending_hits.drain(..due) {
-            self.boss.damage_taken_mut().push(hit.damage);
+            let damage = hit.damage.expected_value();
+            let taken = self.boss.damage_taken_mut();
+            *taken = taken.saturating_add(damage);
 
             if let Some(student) = self.students.search_uid_mut(hit.source.owner()) {
-                *student.damage_dealt_mut() += hit.damage.expected_value();
+                *student.damage_dealt_mut() += damage;
             }
         }
 
