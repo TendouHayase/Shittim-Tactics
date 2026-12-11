@@ -1,3 +1,4 @@
+pub mod evaluate;
 pub mod runner;
 pub mod scenario;
 pub mod simulator;

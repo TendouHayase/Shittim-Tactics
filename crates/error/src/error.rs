@@ -37,7 +37,7 @@ pub enum Error {
 }
 
 /// Why the game rules refuse an Ex skill use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Rejection {
     /// The cost left after the skill would fall below the caster's floor.
     NotEnoughCost,
