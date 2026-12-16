@@ -159,7 +159,7 @@ impl Simulator {
         Ok(state)
     }
 
-    fn finish_cast(&self, mut state: State, action: &ActionContext) -> Result<State, Error> {
+    fn finish_cast(&self, state: State, action: &ActionContext) -> Result<State, Error> {
         let skill = self.lookup_skill(action.skill).ok_or(Error::NotFound)?;
         let caster = self
             .character_by_uid(action.caster)

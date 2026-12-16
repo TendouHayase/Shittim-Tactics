@@ -11,7 +11,7 @@ use core::{
 };
 
 use error::{Error, Rejection};
-use rand_xoshiro::{Xoshiro256PlusPlus, rand_core::SeedableRng};
+use rand_xoshiro::rand_core::SeedableRng;
 
 use crate::{simulator::Simulator, tactic::Tactic};
 
