@@ -8,5 +8,6 @@ edition.workspace = true
 core = {path="../core"}
 error = {path = "../error"}
 parsing-json = {path = "../parsing-json"}
+rand_xoshiro = "0.8.2"
 rayon = "1.12.0"
 serde = {version="1.0", features=["derive"]}

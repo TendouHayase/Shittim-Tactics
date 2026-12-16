@@ -5,13 +5,13 @@
 
 use core::{
     character::Character,
-    damage::DamageMode,
     skill::{SkillType, TargetSpec},
     state::State,
     uid::{SkillUid, Uid},
 };
 
 use error::{Error, Rejection};
+use rand_xoshiro::{Xoshiro256PlusPlus, rand_core::SeedableRng};
 
 use crate::{simulator::Simulator, tactic::Tactic};
 
@@ -74,8 +74,8 @@ impl Simulator {
     ///
     /// The hand cycles in input order alone, so whether each skill is in the hand is decided here
     /// once instead of in every run.
-    pub fn plan(&self, tactic: &Tactic) -> Result<Plan, TacticError> {
-        let mut hand = self.initial_state(DamageMode::Expected);
+    pub fn plan(&self, tactic: &Tactic, seed: u64) -> Result<Plan, TacticError> {
+        let mut hand = self.initial_state(seed);
         let mut bursts = Vec::with_capacity(tactic.bursts.len());
 
         for (burst_index, burst) in tactic.bursts.iter().enumerate() {
@@ -147,7 +147,8 @@ impl Simulator {
 
     /// Plays `plan` once with every hit rolled from `seed`.
     pub fn run(&self, plan: &Plan, seed: u64) -> Result<Outcome, Error> {
-        let mut state = self.initial_state(DamageMode::Sampled { seed });
+        let mut state = self.initial_state(seed);
+
         if self.is_cleared(&state) {
             return Ok(Outcome::Cleared {
                 frame: state.frames(),

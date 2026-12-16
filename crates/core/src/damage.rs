@@ -11,19 +11,6 @@ use crate::{
 
 pub mod utils;
 
-/// How [`State::settle_hits`](crate::state::State::settle_hits) turns a hit into the damage the
-/// boss takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum DamageMode {
-    /// Every hit deals its expected value.
-    #[default]
-    Expected,
-    /// Every hit rolls its crit and range from `seed` and the hit's
-    /// [`HitKey`](crate::state::HitKey), so a hit rolls the same in every run sharing the seed,
-    /// whatever the rest of the tactic does.
-    Sampled { seed: u64 },
-}
-
 /// An inclusive damage range, rolled uniformly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Uniform {

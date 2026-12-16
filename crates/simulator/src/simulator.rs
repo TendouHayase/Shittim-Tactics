@@ -7,7 +7,6 @@ use core::{
     boss::Boss,
     character::Character,
     constants::{BASE_MAX_COST, COST_UNIT, MAX_COST_UP, STUDENT_SKILL_COUNT},
-    damage::DamageMode,
     effect::{BuffKind, Effect},
     skill::{
         ApplyContext, Region, Skill, SkillEffectTarget, SkillTrigger, SkillType, TargetSpec,
@@ -54,7 +53,7 @@ impl Simulator {
         }
     }
 
-    pub fn initial_state(&self, damage_mode: DamageMode) -> State {
+    pub fn initial_state(&self, seed: u64) -> State {
         let students: Vec<StateData> = self
             .students
             .iter()
@@ -81,7 +80,7 @@ impl Simulator {
             0,
             0,
             self.initial_skill_queue.clone(),
-            damage_mode,
+            seed,
         );
 
         // 전투 시작 시 패시브 스킬을 적용하고 주기 스킬의 첫 발동을 예약한다.
@@ -187,7 +186,6 @@ impl Simulator {
             terrain: self.boss.stats.terrain,
         };
 
-        state.begin_cast(action.skill);
         let mut state = skill.apply(state, &ctx);
 
         // 주기 스킬이면 다음 발동 시각을 예약한다.
@@ -784,7 +782,7 @@ mod tests {
             min_input_interval: 0,
         });
 
-        let mut state = sim.initial_state(DamageMode::Expected);
+        let mut state = sim.initial_state(0);
 
         // Passive Sub boosts 6 * 700 = 4200 cost_recovery by +20% -> 6 * 840 = 5040.
         assert_eq!(sim.current_cost_per_second(&state), 5_040);

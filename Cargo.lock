@@ -503,6 +503,7 @@ dependencies = [
  "error",
  "ordered-float",
  "parsing-json",
+ "rand_xoshiro",
  "serde",
  "serde_json",
  "typed-builder",
@@ -2361,6 +2362,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rand_xoshiro"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "905ba3ffb2d41441ed3382287a8c9d7cde1bdf49c33db808956e9f01ebb13436"
+dependencies = [
+ "rand_core",
+]
+
+[[package]]
 name = "range-alloc"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2651,6 +2667,7 @@ dependencies = [
  "core",
  "error",
  "parsing-json",
+ "rand_xoshiro",
  "rayon",
  "serde",
 ]
